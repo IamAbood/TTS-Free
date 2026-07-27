@@ -232,3 +232,6 @@ being installed on the machine.
 | [build.bat](build.bat) | One-command build |
 | [assets/make_icon.py](assets/make_icon.py) | Draws `assets/icon.ico` (build-time only) |
 | [requirements.txt](requirements.txt) | Runtime dependencies |
+
+
+and now a text 
