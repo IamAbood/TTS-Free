@@ -23,6 +23,7 @@ import asyncio
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import threading
 import wave
@@ -37,6 +38,105 @@ try:
     import winsound  # Windows only, used for Play / Preview
 except ImportError:
     winsound = None
+
+
+# ---------------------------------------------------------------------------
+# Packaged-app support (running from the built .exe instead of the sources)
+# ---------------------------------------------------------------------------
+FROZEN = getattr(sys, "frozen", False)
+
+# Keeps ffmpeg from flashing a console window on every segment. Evaluates to
+# 0 (i.e. "no special flags") off Windows, which subprocess accepts fine.
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _bundle_dir():
+    """Where our packaged files live, or the source folder when unpackaged."""
+    if FROZEN:
+        return getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def _use_bundled_ffmpeg():
+    """Point imageio-ffmpeg at the ffmpeg binary packed inside the .exe.
+
+    imageio-ffmpeg checks IMAGEIO_FFMPEG_EXE before anything else, so this is
+    all it takes. setdefault keeps a user-provided value winning.
+    """
+    if not FROZEN:
+        return
+    binaries = os.path.join(_bundle_dir(), "imageio_ffmpeg", "binaries")
+    if not os.path.isdir(binaries):
+        return
+    for name in sorted(os.listdir(binaries)):
+        if name.lower().startswith("ffmpeg"):
+            os.environ.setdefault("IMAGEIO_FFMPEG_EXE",
+                                  os.path.join(binaries, name))
+            return
+
+
+def _apply_dark_titlebar(root):
+    """Ask Windows to draw the title bar dark, so it matches the app.
+
+    Windows 10 1809+ / 11. Older builds used a different attribute id, and
+    anything that does not understand either just keeps the light bar.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        root.update_idletasks()  # the native window has to exist first
+        hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
+        enabled = ctypes.c_int(1)
+        for attribute in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE, then legacy
+            if ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    hwnd, attribute, ctypes.byref(enabled),
+                    ctypes.sizeof(enabled)) == 0:
+                break
+    except Exception:
+        pass  # cosmetic only — never let this stop the app from opening
+
+
+def _apply_window_icon(root):
+    """Use our own icon in the title bar / taskbar instead of Tk's feather."""
+    path = os.path.join(_bundle_dir(), "assets", "icon.ico")
+    if os.path.exists(path):
+        try:
+            root.iconbitmap(default=path)
+        except tk.TclError:
+            pass
+
+
+def _is_writable(folder):
+    probe = os.path.join(folder, ".tts_write_test")
+    try:
+        with open(probe, "w"):
+            pass
+        os.remove(probe)
+        return True
+    except OSError:
+        return False
+
+
+def default_output_path():
+    """A sensible, actually-writable spot for the first output.wav.
+
+    Next to the app, so the file lands where the user expects it. Falls back
+    to Documents when the app sits somewhere protected (Program Files, a
+    read-only share, ...).
+    """
+    if FROZEN:
+        base = os.path.dirname(sys.executable)
+    else:
+        base = os.getcwd()
+    if not _is_writable(base):
+        docs = os.path.join(os.path.expanduser("~"), "Documents")
+        base = docs if os.path.isdir(docs) else os.path.expanduser("~")
+    return os.path.join(base, "output.wav")
+
+
+_use_bundled_ffmpeg()
 
 
 # ---------------------------------------------------------------------------
@@ -58,15 +158,27 @@ VOICES = [
 
 PREVIEW_SAMPLE = "مرحبا، هذا اختبار للصوت."
 
-# Colors for a clean, professional look.
-BG = "#f4f6fb"
-CARD = "#ffffff"
-ACCENT = "#2563eb"
-ACCENT_DARK = "#1d4ed8"
-TEXT_MUTED = "#64748b"
-OK = "#059669"
-WARN = "#b45309"
-ERR = "#dc2626"
+# Dark palette (slate + blue). Surfaces get lighter as they come forward:
+# page -> card -> button, with inputs recessed back down to the page tone.
+BG = "#0f172a"          # window / page background
+CARD = "#1e293b"        # grouped panels
+FIELD = "#0f172a"       # text boxes, dropdowns, troughs — reads as recessed
+BTN = "#334155"         # plain buttons
+BTN_HOVER = "#475569"
+BORDER = "#334155"
+
+TEXT = "#e2e8f0"        # body text
+TEXT_MUTED = "#94a3b8"
+TEXT_DIM = "#64748b"    # disabled
+
+ACCENT = "#3b82f6"      # brightened from the light theme's #2563eb, which
+ACCENT_DARK = "#2563eb"  # goes muddy against a dark background
+ACCENT_LIGHT = "#60a5fa"
+SELECT = "#1d4ed8"
+
+OK = "#34d399"          # status colors, lightened to stay legible on dark
+WARN = "#fbbf24"
+ERR = "#f87171"
 
 # Fixed output audio format (so we can splice silence cleanly).
 FRAMERATE = 24000
@@ -109,16 +221,22 @@ async def _synth_mp3(text, voice, rate, volume, pitch, mp3_path):
 
 def _mp3_to_wav(mp3_path, wav_path):
     ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
-    subprocess.run(
+    proc = subprocess.run(
         [
             ffmpeg, "-y", "-i", mp3_path,
             "-ar", str(FRAMERATE), "-ac", str(CHANNELS), "-acodec", "pcm_s16le",
             wav_path,
         ],
-        check=True,
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        creationflags=NO_WINDOW,
     )
+    if proc.returncode != 0:
+        # There is no console to read a traceback from in the packaged app,
+        # so carry ffmpeg's own complaint up into the error dialog.
+        tail = proc.stderr.decode("utf-8", "replace").strip().splitlines()
+        detail = "\n".join(tail[-3:]) or f"ffmpeg exited with {proc.returncode}"
+        raise RuntimeError(f"Could not convert the audio.\n\n{detail}")
 
 
 def _stitch(segments, out_path):
@@ -216,6 +334,8 @@ class App:
         root.geometry("660x740")
         root.minsize(560, 520)
         root.configure(bg=BG)
+        _apply_window_icon(root)
+        _apply_dark_titlebar(root)
 
         self._init_style()
         self._build()
@@ -227,26 +347,120 @@ class App:
             style.theme_use("clam")
         except tk.TclError:
             pass
+
+        # clam draws every bevel from lightcolor/darkcolor/bordercolor, which
+        # default to near-white and leave bright seams around a dark UI. Set
+        # them once on the root style so every widget class inherits.
+        style.configure(".",
+                        background=BG, foreground=TEXT,
+                        bordercolor=BORDER, lightcolor=BORDER,
+                        darkcolor=BORDER, troughcolor=FIELD,
+                        fieldbackground=FIELD, focuscolor=ACCENT,
+                        font=("Segoe UI", 10))
+
+        # Surfaces and text ---------------------------------------------
         style.configure("TFrame", background=BG)
         style.configure("Card.TFrame", background=CARD)
-        style.configure("TLabel", background=BG, font=("Segoe UI", 10))
-        style.configure("Card.TLabel", background=CARD, font=("Segoe UI", 10))
+        style.configure("TLabel", background=BG, foreground=TEXT,
+                        font=("Segoe UI", 10))
+        style.configure("Card.TLabel", background=CARD, foreground=TEXT,
+                        font=("Segoe UI", 10))
         style.configure("Muted.TLabel", background=CARD,
                         foreground=TEXT_MUTED, font=("Segoe UI", 9))
-        style.configure("Header.TLabel", background=BG,
+        style.configure("Header.TLabel", background=BG, foreground=TEXT,
                         font=("Segoe UI Semibold", 18))
         style.configure("Sub.TLabel", background=BG,
                         foreground=TEXT_MUTED, font=("Segoe UI", 9))
-        style.configure("Group.TLabelframe", background=CARD, relief="flat",
-                        borderwidth=1)
+        style.configure("Group.TLabelframe", background=CARD,
+                        bordercolor=BORDER, lightcolor=BORDER,
+                        darkcolor=BORDER, relief="solid", borderwidth=1)
         style.configure("Group.TLabelframe.Label", background=BG,
-                        foreground=ACCENT, font=("Segoe UI Semibold", 10))
-        style.configure("TButton", font=("Segoe UI", 10), padding=6)
-        style.configure("Accent.TButton", font=("Segoe UI Semibold", 11),
-                        foreground="white", background=ACCENT, padding=8)
+                        foreground=ACCENT_LIGHT,
+                        font=("Segoe UI Semibold", 10))
+
+        # Buttons --------------------------------------------------------
+        style.configure("TButton", background=BTN, foreground=TEXT,
+                        bordercolor=BORDER, lightcolor=BTN, darkcolor=BTN,
+                        focuscolor=BTN, relief="flat",
+                        font=("Segoe UI", 10), padding=6)
+        style.map("TButton",
+                  background=[("disabled", CARD), ("pressed", ACCENT_DARK),
+                              ("active", BTN_HOVER)],
+                  lightcolor=[("pressed", ACCENT_DARK), ("active", BTN_HOVER)],
+                  darkcolor=[("pressed", ACCENT_DARK), ("active", BTN_HOVER)],
+                  foreground=[("disabled", TEXT_DIM)])
+
+        style.configure("Accent.TButton", background=ACCENT, foreground="#ffffff",
+                        bordercolor=ACCENT, lightcolor=ACCENT, darkcolor=ACCENT,
+                        focuscolor=ACCENT, relief="flat",
+                        font=("Segoe UI Semibold", 11), padding=8)
         style.map("Accent.TButton",
-                  background=[("active", ACCENT_DARK), ("disabled", "#9db8f0")])
-        style.configure("TCombobox", padding=4)
+                  background=[("disabled", "#243b61"), ("pressed", "#1e40af"),
+                              ("active", ACCENT_DARK)],
+                  lightcolor=[("disabled", "#243b61"), ("pressed", "#1e40af"),
+                              ("active", ACCENT_DARK)],
+                  darkcolor=[("disabled", "#243b61"), ("pressed", "#1e40af"),
+                             ("active", ACCENT_DARK)],
+                  foreground=[("disabled", TEXT_DIM)])
+
+        # Inputs ---------------------------------------------------------
+        style.configure("TCombobox", padding=4, fieldbackground=FIELD,
+                        background=BTN, foreground=TEXT,
+                        arrowcolor=TEXT_MUTED, insertcolor=TEXT)
+        style.map("TCombobox",
+                  fieldbackground=[("readonly", FIELD), ("disabled", CARD)],
+                  foreground=[("disabled", TEXT_DIM)],
+                  background=[("active", BTN_HOVER)],
+                  arrowcolor=[("active", TEXT)],
+                  bordercolor=[("focus", ACCENT)],
+                  # A readonly combobox highlights its text by default, which
+                  # shows up as a blue block sitting in the field.
+                  selectbackground=[("readonly", FIELD)],
+                  selectforeground=[("readonly", TEXT)])
+
+        style.configure("TEntry", padding=4, fieldbackground=FIELD,
+                        foreground=TEXT, insertcolor=TEXT)
+        style.map("TEntry", bordercolor=[("focus", ACCENT)])
+
+        style.configure("TSpinbox", padding=2, fieldbackground=FIELD,
+                        foreground=TEXT, background=BTN,
+                        arrowcolor=TEXT_MUTED, insertcolor=TEXT)
+        style.map("TSpinbox",
+                  arrowcolor=[("active", TEXT)],
+                  bordercolor=[("focus", ACCENT)])
+
+        # Sliders, progress, scrollbar -----------------------------------
+        # clam couples the scale's parts: `background` paints the handle *and*
+        # the trough outline, while bordercolor/lightcolor draw the grip lines
+        # inside the handle. A quiet trough with an accent handle is therefore
+        # not expressible — so take all of them accent, which matches the
+        # progress bar and leaves the handle a clean solid block.
+        style.configure("Horizontal.TScale", troughcolor=FIELD,
+                        background=ACCENT, bordercolor=ACCENT,
+                        lightcolor=ACCENT, darkcolor=ACCENT)
+        style.map("Horizontal.TScale",
+                  background=[("active", ACCENT_LIGHT)],
+                  bordercolor=[("active", ACCENT_LIGHT)],
+                  lightcolor=[("active", ACCENT_LIGHT)],
+                  darkcolor=[("active", ACCENT_LIGHT)])
+        style.configure("Horizontal.TProgressbar", background=ACCENT,
+                        troughcolor=FIELD, bordercolor=BORDER,
+                        lightcolor=ACCENT, darkcolor=ACCENT, thickness=10)
+        style.configure("Vertical.TScrollbar", background=BTN, troughcolor=BG,
+                        bordercolor=BG, arrowcolor=TEXT_MUTED,
+                        lightcolor=BTN, darkcolor=BTN)
+        style.map("Vertical.TScrollbar",
+                  background=[("active", BTN_HOVER)],
+                  lightcolor=[("active", BTN_HOVER)],
+                  darkcolor=[("active", BTN_HOVER)])
+
+        # The combobox dropdown is a plain Tk listbox, unreachable through
+        # ttk styles — it has to be themed via the option database.
+        self.root.option_add("*TCombobox*Listbox.background", CARD)
+        self.root.option_add("*TCombobox*Listbox.foreground", TEXT)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
+        self.root.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
+        self.root.option_add("*TCombobox*Listbox.font", ("Segoe UI", 10))
 
     def _group(self, parent, title):
         lf = ttk.Labelframe(parent, text=title, style="Group.TLabelframe",
@@ -342,7 +556,11 @@ class App:
         self.char_lbl.pack(side="right")
 
         self.text = tk.Text(g, height=7, wrap="word", font=("Segoe UI", 12),
-                            relief="solid", borderwidth=1)
+                            relief="flat", borderwidth=0,
+                            bg=FIELD, fg=TEXT, insertbackground=ACCENT_LIGHT,
+                            selectbackground=SELECT, selectforeground="#ffffff",
+                            highlightthickness=1, highlightbackground=BORDER,
+                            highlightcolor=ACCENT, padx=10, pady=8)
         self.text.pack(fill="both", expand=True)
         self.text.insert("1.0",
                          "مرحبا [pause] كيف حالك؟ [long-pause] أهلا وسهلا بك.")
@@ -363,7 +581,7 @@ class App:
 
         # Output group --------------------------------------------------
         g = self._group(body, "  Output file  ")
-        self.out_var = tk.StringVar(value=os.path.join(os.getcwd(), "output.wav"))
+        self.out_var = tk.StringVar(value=default_output_path())
         ttk.Entry(g, textvariable=self.out_var).pack(side="left", fill="x", expand=True)
         ttk.Button(g, text="Browse...", command=self._browse).pack(side="left", padx=(8, 0))
 
@@ -379,9 +597,11 @@ class App:
         self.char_lbl.config(text=f"{n} chars")
 
     def _browse(self):
+        current = self.out_var.get().strip()
         path = filedialog.asksaveasfilename(
             defaultextension=".wav", filetypes=[("WAV audio", "*.wav")],
-            initialfile="output.wav")
+            initialdir=os.path.dirname(current) or None,
+            initialfile=os.path.basename(current) or "output.wav")
         if path:
             self.out_var.set(path)
 

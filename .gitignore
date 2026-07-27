@@ -3,6 +3,10 @@
 *.mp3
 *.mp4
 
+# PyInstaller build output (dist/ holds the ~50 MB .exe — ship it, don't commit it)
+build/
+dist/
+
 # Python cache
 __pycache__/
 *.py[cod]
