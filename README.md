@@ -10,7 +10,12 @@ Microsoft Edge's free voices — no API key, no account, no cost.
 - Speed / volume / pitch sliders, with preview of your own selected text
 - Pause markers you can drop into the text, with adjustable lengths
 - Exports **WAV, MP3, M4A or OGG** — optionally with a matching `.srt` subtitle file
+- **Arabic text helpers** — spell numbers out as Arabic words, optional diacritics
+- **Two voices at once** — Arabic text in an Arabic voice, embedded English in an English one
+- **Batch mode** — a whole folder or one line per clip, rendered in one go
+- **Audio polish** — loudness normalization, silence trimming, fade in/out
 - Segments render in parallel, and a long job can be cancelled mid-run
+- A Recent files list to replay, reveal, or restore the settings of any render
 - Your voice, sliders and output folder are remembered between launches
 - Live progress bar, and play/stop for the result
 - Dark interface, including the Windows title bar
@@ -165,6 +170,40 @@ Click **▶ Play** to hear the result, or **■ Stop** to stop playback.
 **Open folder** reveals the file in Explorer. Your audio is now saved and you
 can use it anywhere.
 
+### Step 9. Optional extras
+
+**Numbers as Arabic words** — tick it and `2024` is spoken as
+`ألفان و أربع و عشرون` instead of being guessed at. `15%` becomes
+`خمس عشرة بالمئة`. Use **Preview spoken text** to see exactly what the voice
+will receive before you generate.
+
+**Separate voice for Latin text** — with this on, pick a second voice and any
+English inside your Arabic is spoken by it. `عندي 3 كتب welcome to the studio`
+renders the Arabic in Salma and the English in Aria, spliced seamlessly.
+
+**Audio polish** — *Normalize loudness* evens out the level (useful when mixing
+several voices), *Trim silence* removes the dead air at each end, and *Fade*
+adds a fade in and out of the given length. Subtitle timings are corrected for
+trimming automatically.
+
+**Recent files** — every render is listed at the bottom. Double-click to play,
+or use **Restore settings** to put the voice, sliders and text back exactly as
+that file was made.
+
+### Batch mode
+
+Click **Batch from file / folder...** in the Output section to render many
+clips at once. Two ways to supply the text:
+
+| Input | Result |
+|---|---|
+| A `.txt` file | One audio file per line. Blank lines and lines starting with `#` are skipped. |
+| A folder of `.txt` files | One audio file per `.txt`, keeping each file's name. |
+
+You pick the destination folder, and every clip uses the voice, format and
+polish settings currently on screen. If one entry fails the rest still finish,
+and you get a summary of what did not work.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
@@ -192,6 +231,9 @@ can use it anywhere.
 | **Subtitles drift out of sync** | Timings come from the voice itself and account for your pause markers. If they still look wrong, please open an issue with the text that caused it. |
 | **Settings were not remembered** | They save when you close the window normally. Force-quitting skips the save. |
 | **Nothing is spoken for part of the text** | Check your pause markers are spelled exactly, including the square brackets. |
+| **"Add diacritics" is greyed out** | It needs the optional `mishkal` package — see below. It is not bundled. |
+| **Numbers are read as digits** | Tick **Numbers as Arabic words**. It needs `pyarabic`, which `requirements.txt` installs. |
+| **English inside Arabic sounds wrong** | Turn on **Separate voice for Latin text** and pick an English voice. |
 
 ---
 
@@ -219,6 +261,21 @@ python tts.py
 
 > `tts.py` is deliberately bare — it predates most of the features above and
 > only does voice selection plus a `.wav` file.
+
+### Optional: Arabic diacritics
+
+The **Add diacritics** button needs a package that is *not* bundled:
+
+```
+pip install mishkal
+```
+
+It is left out of the `.exe` on purpose. mishkal and its dictionaries add about
+**100 MB** to a 50 MB app, and its output is only sometimes correct — it renders
+`مرحبا` as `مُرْحِبًا` and `كيف حالك` as `كَيْف حَالِكُ`, both wrong. Because
+wrong diacritics make the voice mispronounce words that it would otherwise have
+guessed correctly, the feature always shows you a before/after comparison and
+never rewrites your text without you accepting it.
 
 ### Step 3. Run the tests (optional)
 

@@ -187,18 +187,21 @@ def save_settings(data):
 # Offline fallback: used until the full catalog downloads, and permanently if
 # it cannot be reached, so the app still opens and works without network.
 VOICES = [
-    ("Arabic (Egypt) - Female - Salma",        "ar-EG-SalmaNeural"),
-    ("Arabic (Egypt) - Male - Shakir",         "ar-EG-ShakirNeural"),
-    ("Arabic (Saudi Arabia) - Female - Zariyah", "ar-SA-ZariyahNeural"),
-    ("Arabic (Saudi Arabia) - Male - Hamed",   "ar-SA-HamedNeural"),
-    ("Arabic (UAE) - Female - Fatima",         "ar-AE-FatimaNeural"),
-    ("Arabic (UAE) - Male - Hamdan",           "ar-AE-HamdanNeural"),
-    ("Arabic (Jordan) - Female - Sana",        "ar-JO-SanaNeural"),
-    ("Arabic (Kuwait) - Female - Noura",       "ar-KW-NouraNeural"),
-    ("English (US) - Female - Aria",           "en-US-AriaNeural"),
-    ("English (US) - Male - Guy",              "en-US-GuyNeural"),
-    ("English (UK) - Female - Sonia",          "en-GB-SoniaNeural"),
+    ("Arabic (Egypt) - Female - Salma",                  "ar-EG-SalmaNeural"),
+    ("Arabic (Egypt) - Male - Shakir",                   "ar-EG-ShakirNeural"),
+    ("Arabic (Saudi Arabia) - Female - Zariyah",         "ar-SA-ZariyahNeural"),
+    ("Arabic (Saudi Arabia) - Male - Hamed",             "ar-SA-HamedNeural"),
+    ("Arabic (United Arab Emirates) - Female - Fatima",  "ar-AE-FatimaNeural"),
+    ("Arabic (United Arab Emirates) - Male - Hamdan",    "ar-AE-HamdanNeural"),
+    ("Arabic (Jordan) - Female - Sana",                  "ar-JO-SanaNeural"),
+    ("Arabic (Kuwait) - Female - Noura",                 "ar-KW-NouraNeural"),
+    ("English (United States) - Female - Aria",          "en-US-AriaNeural"),
+    ("English (United States) - Male - Guy",             "en-US-GuyNeural"),
+    ("English (United Kingdom) - Female - Sonia",        "en-GB-SoniaNeural"),
 ]
+
+# Latin-script runs default to this when the second voice is switched on.
+DEFAULT_SECONDARY_VOICE = "en-US-AriaNeural"
 
 PREVIEW_SAMPLE = "مرحبا، هذا اختبار للصوت."
 
@@ -286,6 +289,9 @@ MAX_CONCURRENCY = 4
 
 FORMATS = ["wav", "mp3", "m4a", "ogg"]
 
+# How many finished renders to keep in the Recent files list.
+HISTORY_LIMIT = 10
+
 # ffmpeg encoder arguments per output format. WAV needs none — the spliced
 # file is already in the right format, so it is just moved into place.
 _ENCODERS = {
@@ -334,6 +340,227 @@ def swap_extension(path, fmt):
 
 
 # ---------------------------------------------------------------------------
+# Arabic text processing
+# ---------------------------------------------------------------------------
+_ARABIC_CHARS = re.compile(r"[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]")
+_LATIN_CHARS = re.compile(r"[A-Za-z]")
+_MARKER_PATTERN = r"(\[long-pause\]|\[short-pause\]|\[pause\])"
+_MARKERS = ("[short-pause]", "[pause]", "[long-pause]")
+
+# Arabic-Indic and extended Arabic-Indic digits -> ASCII, so one number
+# routine handles ٢٠٢٤ and 2024 alike.
+_DIGIT_MAP = {ord(c): str(i % 10)
+              for i, c in enumerate("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹")}
+
+_NUMBER_TOKEN = re.compile(r"\d+(?:\.\d+)?%?")
+_THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}\b)")
+
+
+def map_text_chunks(text, func):
+    """Apply func to the spoken parts of text, leaving pause markers intact.
+
+    Every text transform has to go through this — running a diacritizer or a
+    number expander straight over "[pause]" would corrupt the marker.
+    """
+    parts = re.split(_MARKER_PATTERN, text, flags=re.IGNORECASE)
+    out = []
+    for part in parts:
+        if part.lower() in _MARKERS:
+            out.append(part)
+        else:
+            out.append(func(part))
+    return "".join(out)
+
+
+def arabic_ratio(text):
+    """Share of the letters in text that are Arabic (0..1)."""
+    arabic = len(_ARABIC_CHARS.findall(text))
+    latin = len(_LATIN_CHARS.findall(text))
+    total = arabic + latin
+    return arabic / total if total else 0.0
+
+
+def is_mostly_arabic(text, threshold=0.5):
+    return arabic_ratio(text) >= threshold
+
+
+def split_by_script(text):
+    """Split text into consecutive ('ar' | 'latin', chunk) runs.
+
+    Digits, punctuation and spaces are neutral: they join whichever run they
+    are sitting in, so "عندي 3 apples" yields an Arabic run and a Latin one
+    rather than five fragments.
+    """
+    runs = []
+    for token in re.findall(r"\S+|\s+", text):
+        if _ARABIC_CHARS.search(token):
+            script = "ar"
+        elif _LATIN_CHARS.search(token):
+            script = "latin"
+        else:
+            script = None  # neutral — never starts a run of its own
+        if runs and (script is None or runs[-1][0] in (script, None)):
+            if runs[-1][0] is None:
+                runs[-1][0] = script
+            runs[-1][1] += token
+        elif script is None:
+            runs.append([None, token])
+        else:
+            runs.append([script, token])
+    return [(s or "ar", t) for s, t in runs if t.strip()]
+
+
+# --- numbers ---------------------------------------------------------------
+def numbers_available():
+    """True when pyarabic is importable (it spells the numerals out)."""
+    try:
+        import pyarabic.number  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def _speak_number(token):
+    """One numeric token -> Arabic words. Returns it unchanged on failure."""
+    from pyarabic.number import number2text
+
+    original = token
+    percent = token.endswith("%")
+    if percent:
+        token = token[:-1]
+    try:
+        if "." in token:
+            whole, frac = token.split(".", 1)
+            spoken = f"{number2text(whole)} فاصلة {number2text(frac)}"
+        else:
+            spoken = number2text(token)
+    except Exception:
+        return original
+    if not spoken.strip():
+        return original
+    return f"{spoken} بالمئة" if percent else spoken
+
+
+def normalize_numbers(text):
+    """Expand digits into Arabic words, so they are read consistently.
+
+    Without this the voice reads "2024" a different way depending on context;
+    spelling it out removes the guesswork.
+    """
+    if not numbers_available():
+        return text
+
+    def convert(chunk):
+        chunk = chunk.translate(_DIGIT_MAP)
+        chunk = _THOUSANDS.sub("", chunk)  # 1,500 -> 1500
+        return _NUMBER_TOKEN.sub(lambda m: _speak_number(m.group(0)), chunk)
+
+    return map_text_chunks(text, convert)
+
+
+# --- diacritics ------------------------------------------------------------
+_tashkeel_engine = None
+
+
+def diacritics_available():
+    """True when mishkal is installed.
+
+    It is deliberately not bundled: mishkal plus its dictionaries adds about
+    100 MB to a 50 MB app, and its output is only sometimes right. Source
+    users who want it can `pip install mishkal`.
+    """
+    try:
+        import mishkal.tashkeel  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def add_diacritics(text):
+    """Add tashkeel to the spoken parts of text.
+
+    Raises RuntimeError when mishkal is not installed. The result is meant to
+    be reviewed by a human before use — see the note in diacritics_available.
+    """
+    global _tashkeel_engine
+    if _tashkeel_engine is None:
+        try:
+            import mishkal.tashkeel as tashkeel
+        except ImportError:
+            raise RuntimeError(
+                "Diacritization needs the optional 'mishkal' package.\n\n"
+                "Install it with:\n    pip install mishkal")
+        _tashkeel_engine = tashkeel.TashkeelClass()
+
+    def run(chunk):
+        return _tashkeel_engine.tashkeel(chunk) if chunk.strip() else chunk
+
+    return map_text_chunks(text, run)
+
+
+def spoken_text(text, numbers=False):
+    """The text as it will actually be sent to the voice."""
+    return normalize_numbers(text) if numbers else text
+
+
+# ---------------------------------------------------------------------------
+# Segment planning
+# ---------------------------------------------------------------------------
+def safe_filename(text, index, limit=40):
+    """A readable, filesystem-safe stem for one batch entry."""
+    cleaned = re.sub(r'[\\/:*?"<>|\r\n\t]', " ", text).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)[:limit].strip()
+    cleaned = cleaned.rstrip(". ")  # Windows rejects trailing dots and spaces
+    return f"{index:03d}_{cleaned}" if cleaned else f"{index:03d}"
+
+
+def read_batch_entries(path):
+    """Read a batch job: one entry per line, or one per .txt in a folder.
+
+    Returns a list of (name_hint, text). Blank lines and lines starting with
+    '#' are skipped so a batch file can carry comments.
+    """
+    entries = []
+    if os.path.isdir(path):
+        for name in sorted(os.listdir(path)):
+            if name.lower().endswith(".txt"):
+                full = os.path.join(path, name)
+                with open(full, "r", encoding="utf-8", errors="replace") as f:
+                    body = f.read().strip()
+                if body:
+                    entries.append((os.path.splitext(name)[0], body))
+        return entries
+
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            # A CSV-ish "name,text" first field is used as the filename.
+            entries.append((None, line))
+    return entries
+
+
+def plan_segments(text, pause_durations, voice, secondary_voice=None):
+    """Plan the render as ('text', str, voice) and ('pause', seconds) items.
+
+    With a secondary voice set, Arabic and Latin runs are handed to different
+    voices, which stops an Arabic voice from spelling its way through English.
+    """
+    planned = []
+    for kind, val in parse_text(text, pause_durations):
+        if kind == "pause":
+            planned.append(("pause", val))
+        elif not secondary_voice:
+            planned.append(("text", val, voice))
+        else:
+            for script, chunk in split_by_script(val):
+                planned.append(("text", chunk.strip(),
+                                voice if script == "ar" else secondary_voice))
+    return planned
+
+
+# ---------------------------------------------------------------------------
 # Subtitles
 # ---------------------------------------------------------------------------
 # Sentence-ending punctuation, Latin and Arabic. A word ending in one of these
@@ -366,6 +593,13 @@ def offset_words(raw_boundaries, offset_seconds):
             "text": chunk["text"],
         })
     return words
+
+
+def shift_words(words, delta):
+    """Move every word by delta seconds, never past the start of the file."""
+    return [{"start": max(0.0, w["start"] + delta),
+             "end": max(0.0, w["end"] + delta),
+             "text": w["text"]} for w in words]
 
 
 def group_cues(words, max_chars=42, max_duration=6.0, gap=0.7):
@@ -449,14 +683,60 @@ def _mp3_to_wav(mp3_path, wav_path):
         "Could not convert the audio.")
 
 
-def _encode(src_wav, out_path, fmt):
-    """Put the finished audio at out_path, encoding if it is not WAV."""
+# silenceremove only works on the head of a stream, so trimming the tail means
+# reversing, trimming the new head, and reversing back.
+_HEAD_TRIM = ("silenceremove=start_periods=1:start_threshold=-50dB"
+              ":start_silence=0.1")
+
+
+def _trim_silence_measured(src_wav, workdir):
+    """Trim both ends, reporting how much was cut from the *head*.
+
+    Subtitle timings are built against the untrimmed audio, so removing
+    leading silence would slide every cue late by exactly that much. Doing
+    the head and tail as separate passes makes the shift measurable.
+    """
+    head = os.path.join(workdir, "trim_head.wav")
+    _run_ffmpeg(["-i", src_wav, "-af", _HEAD_TRIM, head],
+                "Could not trim the leading silence.")
+    head_shift = wav_duration(src_wav) - wav_duration(head)
+
+    both = os.path.join(workdir, "trim_both.wav")
+    _run_ffmpeg(["-i", head, "-af", f"areverse,{_HEAD_TRIM},areverse", both],
+                "Could not trim the trailing silence.")
+    return both, head_shift
+
+
+def build_filters(normalize=False, trim_silence=False, fade=0.0, duration=None):
+    """Assemble the ffmpeg -af chain for the post-processing options.
+
+    Order matters: trim first so the fades sit on the real edges of the
+    audio, and normalize last so it measures what will actually be heard.
+    """
+    chain = []
+    if trim_silence:
+        chain += [_HEAD_TRIM, "areverse", _HEAD_TRIM, "areverse"]
+    if fade and duration and duration > 2 * fade:
+        chain.append(f"afade=t=in:st=0:d={fade:g}")
+        chain.append(f"afade=t=out:st={duration - fade:g}:d={fade:g}")
+    if normalize:
+        chain.append("loudnorm=I=-16:TP=-1.5:LRA=11")
+    return ",".join(chain)
+
+
+def _encode(src_wav, out_path, fmt, filters=""):
+    """Put the finished audio at out_path, encoding/filtering as needed."""
     args = _ENCODERS.get(fmt)
-    if args is None:
-        shutil.move(src_wav, out_path)
+    if args is None and not filters:
+        shutil.move(src_wav, out_path)  # already the requested format
         return
-    _run_ffmpeg(["-i", src_wav, *args, out_path],
-                f"Could not encode the audio as {fmt.upper()}.")
+    cmd = ["-i", src_wav]
+    if filters:
+        cmd += ["-af", filters]
+    cmd += args or ["-ar", str(FRAMERATE), "-ac", str(CHANNELS),
+                    "-acodec", "pcm_s16le"]
+    cmd.append(out_path)
+    _run_ffmpeg(cmd, f"Could not encode the audio as {fmt.upper()}.")
 
 
 def wav_duration(path):
@@ -536,11 +816,14 @@ async def _synth_all(jobs, rate, volume, pitch, cancel, on_segment_done,
 
 def generate_wav(text, voice, rate_pct, volume_pct, pitch_hz,
                  pause_durations, out_path, progress=None, cancel=None,
-                 fmt="wav", subtitles=False):
+                 fmt="wav", subtitles=False, secondary_voice=None,
+                 numbers=False, normalize=False, trim_silence=False,
+                 fade=0.0):
     """Turn text (with pause markers) into an audio file.
 
     progress(fraction 0..1, message) is called as work advances.
     cancel is an optional threading.Event; setting it raises Cancelled.
+    secondary_voice, when given, speaks the Latin-script runs.
 
     Returns {"audio": path, "subtitles": path or None}.
     """
@@ -552,9 +835,9 @@ def generate_wav(text, voice, rate_pct, volume_pct, pitch_hz,
         if cancel is not None and cancel.is_set():
             raise Cancelled()
 
-    items = parse_text(text, pause_durations)
-    text_items = [it for it in items if it[0] == "text"]
-    total = len(text_items)
+    text = spoken_text(text, numbers=numbers)
+    items = plan_segments(text, pause_durations, voice, secondary_voice)
+    total = sum(1 for it in items if it[0] == "text")
     if total == 0:
         raise ValueError("Please enter some text to speak.")
 
@@ -567,10 +850,10 @@ def generate_wav(text, voice, rate_pct, volume_pct, pitch_hz,
     workdir = tempfile.mkdtemp(prefix="tts_studio_")
     try:
         jobs = [
-            {"text": val, "voice": voice,
+            {"text": item[1], "voice": item[2],
              "mp3": os.path.join(workdir, f"seg{i:04d}.mp3"),
              "wav": os.path.join(workdir, f"seg{i:04d}.wav")}
-            for i, (kind, val) in enumerate(items) if kind == "text"
+            for i, item in enumerate(items) if item[0] == "text"
         ]
 
         # --- synthesize (parallel) ---------------------------------------
@@ -603,8 +886,8 @@ def generate_wav(text, voice, rate_pct, volume_pct, pitch_hz,
         words = []
         cursor = 0.0
         job_index = 0
-        for kind, val in items:
-            if kind == "text":
+        for item in items:
+            if item[0] == "text":
                 job = jobs[job_index]
                 if subtitles:
                     words += offset_words(all_boundaries[job_index], cursor)
@@ -612,8 +895,8 @@ def generate_wav(text, voice, rate_pct, volume_pct, pitch_hz,
                 segments.append(("wav", job["wav"]))
                 job_index += 1
             else:
-                cursor += val
-                segments.append(("silence", val))
+                cursor += item[1]
+                segments.append(("silence", item[1]))
 
         # --- splice and encode -------------------------------------------
         check_cancelled()
@@ -622,9 +905,19 @@ def generate_wav(text, voice, rate_pct, volume_pct, pitch_hz,
         _stitch(segments, spliced)
 
         check_cancelled()
-        if fmt != "wav":
+        if trim_silence:
+            report(0.94, "Trimming silence...")
+            spliced, head_shift = _trim_silence_measured(spliced, workdir)
+            cursor = wav_duration(spliced)
+            if head_shift:
+                words = shift_words(words, -head_shift)
+
+        check_cancelled()
+        # Trimming is already done; the rest of the chain rides on the encode.
+        filters = build_filters(normalize, False, fade, duration=cursor)
+        if fmt != "wav" or filters:
             report(0.96, f"Encoding {fmt.upper()}...")
-        _encode(spliced, out_path, fmt)
+        _encode(spliced, out_path, fmt, filters)
 
         # --- subtitles ----------------------------------------------------
         srt_path = None
@@ -934,6 +1227,20 @@ class App:
         self.voice_count.pack(side="left")
         self.voice_filter.trace_add("write", lambda *_: self._filter_voices())
 
+        # Second voice for Latin-script runs, so an Arabic voice does not
+        # have to spell its way through embedded English.
+        second = ttk.Frame(g, style="Card.TFrame")
+        second.pack(fill="x", pady=(8, 0))
+        self.dual_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(second, text="Separate voice for Latin text:",
+                        variable=self.dual_var, style="Card.TCheckbutton",
+                        command=self._sync_dual).pack(side="left")
+        self.voice2_var = tk.StringVar(value=VOICES[-3][0])
+        self.voice2_box = ttk.Combobox(second, textvariable=self.voice2_var,
+                                       state="disabled",
+                                       values=[l for l, _ in self.voice_catalog])
+        self.voice2_box.pack(side="left", fill="x", expand=True, padx=(8, 0))
+
         # Tuning group --------------------------------------------------
         g = self._group(body, "  Voice tuning  ")
         self.speed = Slider(g, "Speed", -50, 100, 0,
@@ -954,6 +1261,21 @@ class App:
         self.char_lbl = ttk.Label(tools, text="0 chars", style="Muted.TLabel")
         self.char_lbl.pack(side="right")
 
+        # Arabic text helpers -------------------------------------------
+        helpers = ttk.Frame(g, style="Card.TFrame")
+        helpers.pack(fill="x", pady=(0, 6))
+        self.tashkeel_btn = ttk.Button(helpers, text="Add diacritics",
+                                       command=self._add_diacritics)
+        self.tashkeel_btn.pack(side="left")
+        ttk.Button(helpers, text="Preview spoken text",
+                   command=self._show_spoken).pack(side="left", padx=6)
+        self.numbers_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(helpers, text="Numbers as Arabic words",
+                        variable=self.numbers_var,
+                        style="Card.TCheckbutton").pack(side="left", padx=6)
+        if not diacritics_available():
+            self.tashkeel_btn.state(["disabled"])
+
         text_wrap = ttk.Frame(g, style="Card.TFrame")
         text_wrap.pack(fill="both", expand=True)
         self.text = tk.Text(text_wrap, height=7, wrap="word", font=("Segoe UI", 12),
@@ -967,9 +1289,12 @@ class App:
         self.text.configure(yscrollcommand=text_sb.set)
         text_sb.pack(side="right", fill="y")
         self.text.pack(side="left", fill="both", expand=True)
+        # Arabic reads right-to-left, so the paragraph should sit on the right.
+        self.text.tag_configure("rtl", justify="right")
         self.text.insert("1.0",
                          "مرحبا [pause] كيف حالك؟ [long-pause] أهلا وسهلا بك.")
-        self.text.bind("<KeyRelease>", self._update_chars)
+        self.text.bind("<KeyRelease>", self._on_text_changed)
+        self._sync_direction()
 
         # Pause durations ----------------------------------------------
         g = self._group(body, "  Pause lengths (seconds)  ")
@@ -1008,6 +1333,58 @@ class App:
         # Keep the filename's extension honest when the format changes.
         self.fmt_var.trace_add("write", lambda *_: self._on_format_change())
 
+        batch_row = ttk.Frame(g, style="Card.TFrame")
+        batch_row.pack(fill="x", pady=(8, 0))
+        ttk.Button(batch_row, text="Batch from file / folder...",
+                   command=self._batch).pack(side="left")
+        ttk.Label(batch_row,
+                  text="one audio file per line, or per .txt in a folder",
+                  style="Muted.TLabel").pack(side="left", padx=8)
+
+        # Audio polish --------------------------------------------------
+        g = self._group(body, "  Audio polish  ")
+        polish = ttk.Frame(g, style="Card.TFrame")
+        polish.pack(fill="x")
+        self.normalize_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(polish, text="Normalize loudness",
+                        variable=self.normalize_var,
+                        style="Card.TCheckbutton").pack(side="left")
+        self.trim_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(polish, text="Trim silence",
+                        variable=self.trim_var,
+                        style="Card.TCheckbutton").pack(side="left", padx=12)
+        ttk.Label(polish, text="Fade (s):", style="Muted.TLabel").pack(side="left")
+        self.fade_var = tk.DoubleVar(value=0.0)
+        ttk.Spinbox(polish, from_=0.0, to=5.0, increment=0.1, width=5,
+                    textvariable=self.fade_var, format="%.1f").pack(
+                        side="left", padx=(6, 0))
+
+        # History -------------------------------------------------------
+        g = self._group(body, "  Recent files  ")
+        hist_wrap = ttk.Frame(g, style="Card.TFrame")
+        hist_wrap.pack(fill="both", expand=True)
+        self.history = []
+        self.hist_list = tk.Listbox(
+            hist_wrap, height=4, activestyle="none", font=("Segoe UI", 9),
+            bg=FIELD, fg=TEXT, selectbackground=ACCENT,
+            selectforeground="#ffffff", highlightthickness=1,
+            highlightbackground=BORDER, highlightcolor=ACCENT,
+            relief="flat", borderwidth=0)
+        hist_sb = ttk.Scrollbar(hist_wrap, orient="vertical",
+                                command=self.hist_list.yview)
+        self.hist_list.configure(yscrollcommand=hist_sb.set)
+        hist_sb.pack(side="right", fill="y")
+        self.hist_list.pack(side="left", fill="both", expand=True)
+        self.hist_list.bind("<Double-Button-1>", lambda e: self._hist_play())
+
+        hist_btns = ttk.Frame(g, style="Card.TFrame")
+        hist_btns.pack(fill="x", pady=(6, 0))
+        ttk.Button(hist_btns, text="▶ Play", command=self._hist_play).pack(side="left")
+        ttk.Button(hist_btns, text="Open folder",
+                   command=self._hist_folder).pack(side="left", padx=6)
+        ttk.Button(hist_btns, text="Restore settings",
+                   command=self._hist_restore).pack(side="left")
+
         self._update_chars()
         self._filter_voices()
 
@@ -1032,6 +1409,20 @@ class App:
         if fmt in FORMATS:
             self.fmt_var.set(fmt)
         self.srt_var.set(bool(s.get("subtitles", False)))
+        self.numbers_var.set(bool(s.get("numbers", False)))
+        self.normalize_var.set(bool(s.get("normalize", False)))
+        self.trim_var.set(bool(s.get("trim_silence", False)))
+        try:
+            self.fade_var.set(float(s.get("fade", 0.0)))
+        except (TypeError, ValueError):
+            pass
+
+        self.dual_var.set(bool(s.get("dual_voice", False)))
+        self._sync_dual()
+        # Like the primary voice, this is stored as a stable id and may only
+        # resolve to a label once the full catalog arrives.
+        self._wanted_voice2 = s.get("secondary_voice") or DEFAULT_SECONDARY_VOICE
+        self._select_voice_id(self._wanted_voice2, box="voice2")
 
         folder = s.get("output_folder")
         if folder and os.path.isdir(folder):
@@ -1053,6 +1444,12 @@ class App:
             "pauses": {t: v.get() for t, v in self.pause_vars.items()},
             "format": self.fmt_var.get(),
             "subtitles": bool(self.srt_var.get()),
+            "numbers": bool(self.numbers_var.get()),
+            "normalize": bool(self.normalize_var.get()),
+            "trim_silence": bool(self.trim_var.get()),
+            "fade": self._fade_seconds(),
+            "dual_voice": bool(self.dual_var.get()),
+            "secondary_voice": self._secondary_voice(),
             "output_folder": os.path.dirname(self.out_var.get().strip()),
         }
 
@@ -1114,6 +1511,8 @@ class App:
         self._filter_voices()
         self._select_voice_id(getattr(self, "_wanted_voice", None)
                               or self._voice_id())
+        self._select_voice_id(getattr(self, "_wanted_voice2", None)
+                              or DEFAULT_SECONDARY_VOICE, box="voice2")
 
     def _filter_voices(self):
         """Narrow the dropdown to voices matching the filter box."""
@@ -1123,19 +1522,21 @@ class App:
         if not labels:  # never leave the user with an empty dropdown
             labels = [l for l, _ in self.voice_catalog]
         self.voice_box.config(values=labels)
+        self.voice2_box.config(values=[l for l, _ in self.voice_catalog])
         self.voice_count.config(text=f"{len(labels)} voices")
         if self.voice_var.get() not in labels:
             self.voice_var.set(labels[0])
 
-    def _select_voice_id(self, voice_id):
+    def _select_voice_id(self, voice_id, box="voice"):
         if not voice_id:
             return
+        widget = self.voice_box if box == "voice" else self.voice2_box
+        var = self.voice_var if box == "voice" else self.voice2_var
         for label, vid in self.voice_catalog:
             if vid == voice_id:
-                if label not in self.voice_box.cget("values"):
-                    self.voice_box.config(
-                        values=[l for l, _ in self.voice_catalog])
-                self.voice_var.set(label)
+                if label not in widget.cget("values"):
+                    widget.config(values=[l for l, _ in self.voice_catalog])
+                var.set(label)
                 return
 
     def _voice_id(self):
@@ -1184,6 +1585,280 @@ class App:
     def _insert(self, token):
         self.text.insert("insert", token)
         self._update_chars()
+
+    # --- Arabic text helpers -------------------------------------------
+    def _sync_dual(self):
+        self.voice2_box.config(
+            state="readonly" if self.dual_var.get() else "disabled")
+
+    def _secondary_voice(self):
+        """The Latin-script voice id, or None when dual voice is off."""
+        if not self.dual_var.get():
+            return None
+        label = self.voice2_var.get()
+        for lbl, vid in self.voice_catalog:
+            if lbl == label:
+                return vid
+        return DEFAULT_SECONDARY_VOICE
+
+    def _sync_direction(self):
+        """Right-align the text box when the content is mostly Arabic."""
+        body = self.text.get("1.0", "end")
+        self.text.tag_remove("rtl", "1.0", "end")
+        if is_mostly_arabic(body):
+            self.text.tag_add("rtl", "1.0", "end")
+
+    def _on_text_changed(self, _=None):
+        self._update_chars()
+        self._sync_direction()
+
+    def _replace_text(self, new_text):
+        self.text.delete("1.0", "end")
+        self.text.insert("1.0", new_text)
+        self._on_text_changed()
+
+    def _add_diacritics(self):
+        """Diacritize the text, letting the user compare before applying."""
+        original = self.text.get("1.0", "end").strip()
+        if not original:
+            return
+        self.tashkeel_btn.state(["disabled"])
+        self.status.config(text="Adding diacritics...", foreground=TEXT_MUTED)
+        threading.Thread(target=self._tashkeel_worker, args=(original,),
+                         daemon=True).start()
+
+    def _tashkeel_worker(self, original):
+        try:
+            self._ui(self._tashkeel_done, original, add_diacritics(original))
+        except Exception as e:
+            self._ui(self._tashkeel_failed, e)
+
+    def _tashkeel_failed(self, err):
+        self.tashkeel_btn.state(["!disabled"])
+        self.status.config(text="Ready.", foreground=TEXT_MUTED)
+        messagebox.showinfo("Diacritics unavailable", str(err))
+
+    def _tashkeel_done(self, original, result):
+        self.tashkeel_btn.state(["!disabled"])
+        self.status.config(text="Ready.", foreground=TEXT_MUTED)
+        if result.strip() == original.strip():
+            messagebox.showinfo("No change",
+                                "The text already carries its diacritics.")
+            return
+        if self._confirm_replacement("Add diacritics?", original, result):
+            self._replace_text(result)
+
+    def _show_spoken(self):
+        """Show the text exactly as it will be sent to the voice."""
+        original = self.text.get("1.0", "end").strip()
+        result = spoken_text(original, numbers=self.numbers_var.get())
+        if result.strip() == original.strip():
+            messagebox.showinfo(
+                "Spoken text",
+                "The voice receives your text unchanged.\n\n"
+                "Tick 'Numbers as Arabic words' to spell digits out.")
+            return
+        self._confirm_replacement("This is what will be spoken", original,
+                                  result, apply_label=None)
+
+    def _confirm_replacement(self, title, before, after, apply_label="Apply"):
+        """Side-by-side before/after. Returns True when the user accepts.
+
+        Automatic Arabic processing is never perfect, so nothing rewrites the
+        user's text without them seeing it first.
+        """
+        win = tk.Toplevel(self.root)
+        win.title(title)
+        win.configure(bg=BG)
+        win.geometry("720x460")
+        win.transient(self.root)
+        win.grab_set()
+        _apply_dark_titlebar(win)
+
+        outcome = {"ok": False}
+        frame = ttk.Frame(win, padding=12)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text=title, style="Header.TLabel").pack(anchor="w")
+        ttk.Label(frame, text="Review the change before applying it.",
+                  style="Sub.TLabel").pack(anchor="w", pady=(0, 10))
+
+        for caption, content in (("Before", before), ("After", after)):
+            ttk.Label(frame, text=caption, style="Sub.TLabel").pack(anchor="w")
+            box = tk.Text(frame, height=6, wrap="word", font=("Segoe UI", 12),
+                          bg=FIELD, fg=TEXT, relief="flat", borderwidth=0,
+                          highlightthickness=1, highlightbackground=BORDER,
+                          padx=8, pady=6)
+            box.insert("1.0", content)
+            box.tag_configure("rtl", justify="right")
+            if is_mostly_arabic(content):
+                box.tag_add("rtl", "1.0", "end")
+            box.config(state="disabled")
+            box.pack(fill="both", expand=True, pady=(0, 10))
+
+        btns = ttk.Frame(frame)
+        btns.pack(fill="x")
+
+        def accept():
+            outcome["ok"] = True
+            win.destroy()
+
+        if apply_label:
+            ttk.Button(btns, text=apply_label, style="Accent.TButton",
+                       command=accept).pack(side="left")
+            ttk.Button(btns, text="Cancel",
+                       command=win.destroy).pack(side="left", padx=8)
+        else:
+            ttk.Button(btns, text="Close", style="Accent.TButton",
+                       command=win.destroy).pack(side="left")
+
+        self.root.wait_window(win)
+        return outcome["ok"]
+
+    # --- batch ----------------------------------------------------------
+    def _batch(self):
+        """Render many entries in one go, into a folder the user picks."""
+        if self._busy:
+            return
+        source = filedialog.askopenfilename(
+            title="Pick a text file (or Cancel to pick a folder)",
+            filetypes=[("Text files", "*.txt"), ("CSV files", "*.csv"),
+                       ("All files", "*.*")])
+        if not source:
+            source = filedialog.askdirectory(
+                title="Pick a folder of .txt files")
+        if not source:
+            return
+
+        try:
+            entries = read_batch_entries(source)
+        except OSError as e:
+            messagebox.showerror("Cannot read that", str(e))
+            return
+        if not entries:
+            messagebox.showinfo(
+                "Nothing to do",
+                "No usable entries were found.\n\n"
+                "Use a .txt file with one line per clip, or a folder of "
+                ".txt files.")
+            return
+
+        dest = filedialog.askdirectory(title="Where should the audio go?")
+        if not dest:
+            return
+        if not _is_writable(dest):
+            messagebox.showerror(
+                "Cannot save there",
+                f"You do not have permission to write to:\n\n{dest}")
+            return
+        if not messagebox.askyesno(
+                "Start batch?",
+                f"{len(entries)} file{'s' if len(entries) != 1 else ''} will be "
+                f"written to:\n\n{dest}\n\nExisting files with the same names "
+                f"are replaced."):
+            return
+
+        self._stop()
+        self._cancel.clear()
+        self._busy = True
+        self.gen_btn.config(text="Cancel", style="Cancel.TButton")
+        self.preview_btn.config(state="disabled")
+        self._set_progress(0, f"Batch: 0 of {len(entries)}")
+
+        args = (entries, dest, self._voice_id(), self.speed.get(),
+                self.volume.get(), self.pitch.get(), self._pause_durations(),
+                self.fmt_var.get(), bool(self.srt_var.get()),
+                self._render_options())
+        threading.Thread(target=self._batch_worker, args=args,
+                         daemon=True).start()
+
+    def _batch_worker(self, entries, dest, voice, speed, volume, pitch,
+                      pauses, fmt, subtitles, options):
+        written, failed = [], []
+        try:
+            for i, (hint, body) in enumerate(entries, start=1):
+                if self._cancel.is_set():
+                    raise Cancelled()
+                stem = hint or safe_filename(body, i)
+                out = os.path.join(dest, f"{stem}.{fmt}")
+                self._ui(self._set_progress, (i - 1) / len(entries),
+                         f"Batch: {i} of {len(entries)} — {os.path.basename(out)}")
+                try:
+                    generate_wav(body, voice, speed, volume, pitch, pauses,
+                                 out, cancel=self._cancel, fmt=fmt,
+                                 subtitles=subtitles, **options)
+                    written.append(out)
+                except Cancelled:
+                    raise
+                except Exception as e:
+                    # One bad entry should not throw away the whole batch.
+                    failed.append((stem, str(e)))
+            self._ui(self._batch_done, dest, written, failed)
+        except Cancelled:
+            self._ui(self._batch_cancelled, written)
+        except Exception as e:
+            self._ui(self._on_error, e)
+
+    def _batch_done(self, dest, written, failed):
+        self._idle()
+        for path in written:
+            self._remember(path)
+        self._set_progress(1.0, f"Batch finished: {len(written)} file(s) in {dest}")
+        self.status.config(foreground=OK if not failed else WARN)
+        if failed:
+            detail = "\n".join(f"• {name}: {err}" for name, err in failed[:8])
+            more = f"\n\n...and {len(failed) - 8} more." if len(failed) > 8 else ""
+            messagebox.showwarning(
+                "Some entries failed",
+                f"{len(written)} succeeded, {len(failed)} failed.\n\n"
+                f"{detail}{more}")
+
+    def _batch_cancelled(self, written):
+        self._idle()
+        for path in written:
+            self._remember(path)
+        self._set_progress(0, f"Batch cancelled after {len(written)} file(s).")
+        self.status.config(foreground=WARN)
+
+    # --- history --------------------------------------------------------
+    def _remember(self, path):
+        """Record a finished render so it can be replayed or restored."""
+        entry = {"path": path, "settings": self._collect_settings(),
+                 "text": self.text.get("1.0", "end").strip()}
+        self.history.insert(0, entry)
+        del self.history[HISTORY_LIMIT:]
+        self.hist_list.delete(0, "end")
+        for item in self.history:
+            self.hist_list.insert("end", os.path.basename(item["path"]))
+
+    def _hist_selection(self):
+        picked = self.hist_list.curselection()
+        if not picked:
+            return None
+        return self.history[picked[0]]
+
+    def _hist_play(self):
+        entry = self._hist_selection()
+        if entry and os.path.exists(entry["path"]):
+            self.last_saved = entry["path"]
+            self._play()
+
+    def _hist_folder(self):
+        entry = self._hist_selection()
+        if entry:
+            self._open_externally(os.path.dirname(entry["path"]))
+
+    def _hist_restore(self):
+        """Put the sliders, voice and text back to how that render was made."""
+        entry = self._hist_selection()
+        if not entry:
+            return
+        self.settings = entry["settings"]
+        self._wanted_voice = entry["settings"].get("voice")
+        self._apply_settings()
+        self._replace_text(entry["text"])
+        self.out_var.set(entry["path"])
+        self.status.config(text=f"Restored: {os.path.basename(entry['path'])}",
+                           foreground=TEXT_MUTED)
 
     def _update_chars(self, _=None):
         n = len(self.text.get("1.0", "end").strip())
@@ -1236,15 +1911,20 @@ class App:
         self._set_progress(0, "Preparing preview...")
         # Read every Tk variable here — a worker thread must not touch them.
         args = (sample, self._voice_id(), self.speed.get(), self.volume.get(),
-                self.pitch.get(), self._pause_durations())
+                self.pitch.get(), self._pause_durations(),
+                self._render_options())
         threading.Thread(target=self._preview_worker, args=args,
                          daemon=True).start()
 
-    def _preview_worker(self, sample, voice, speed, volume, pitch, pauses):
+    def _preview_worker(self, sample, voice, speed, volume, pitch, pauses,
+                        options):
         out = self._preview_tmp
+        # Polish filters are about the finished file, not a quick audition.
+        options = dict(options, normalize=False, trim_silence=False, fade=0.0)
         try:
             generate_wav(sample, voice, speed, volume, pitch, pauses, out,
-                         progress=lambda f, m: self._ui(self._set_progress, f, m))
+                         progress=lambda f, m: self._ui(self._set_progress, f, m),
+                         **options)
             self._ui(self._preview_done, out)
         except Exception as e:
             self._ui(self._on_error, e)
@@ -1311,16 +1991,33 @@ class App:
 
         args = (self.text.get("1.0", "end").strip(), self._voice_id(),
                 self.speed.get(), self.volume.get(), self.pitch.get(),
-                self._pause_durations(), out, fmt, bool(self.srt_var.get()))
+                self._pause_durations(), out, fmt, bool(self.srt_var.get()),
+                self._render_options())
         threading.Thread(target=self._gen_worker, args=args, daemon=True).start()
 
+    def _render_options(self):
+        """Every extra render setting, read on the Tk thread."""
+        return {
+            "secondary_voice": self._secondary_voice(),
+            "numbers": bool(self.numbers_var.get()),
+            "normalize": bool(self.normalize_var.get()),
+            "trim_silence": bool(self.trim_var.get()),
+            "fade": self._fade_seconds(),
+        }
+
+    def _fade_seconds(self):
+        try:
+            return float(self.fade_var.get())
+        except (tk.TclError, ValueError):
+            return 0.0
+
     def _gen_worker(self, text, voice, speed, volume, pitch, pauses, out,
-                    fmt, subtitles):
+                    fmt, subtitles, options):
         try:
             result = generate_wav(
                 text, voice, speed, volume, pitch, pauses, out,
                 progress=lambda f, m: self._ui(self._set_progress, f, m),
-                cancel=self._cancel, fmt=fmt, subtitles=subtitles)
+                cancel=self._cancel, fmt=fmt, subtitles=subtitles, **options)
             self._ui(self._gen_done, result)
         except Cancelled:
             self._ui(self._gen_cancelled)
@@ -1335,6 +2032,7 @@ class App:
 
     def _gen_done(self, result):
         self.last_saved = result["audio"]
+        self._remember(result["audio"])
         self._idle()
         self.play_btn.config(state="normal" if winsound else "disabled")
         self.folder_btn.config(state="normal")

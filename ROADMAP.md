@@ -275,18 +275,38 @@ document in the README that the CLI is intentionally minimal.
   wake the event loop, so the voice catalog silently never applied. All
   background→UI traffic now goes through `App._ui` / `App._pump`.
 
-## Phase 2 — v1.2
+## Phase 2 — v1.2  ✅ complete (except 2.8, blocked)
 
-- [ ] **P2-1** Diacritization (tashkeel) with before/after review — *spike the library size first*
-- [ ] **P2-2** Mixed Arabic/English per-segment voice switching
-- [ ] **P2-3** Number and date normalization to Arabic words
-- [ ] **P2-4** RTL right-alignment when content is predominantly Arabic
-- [ ] **P2-5** Batch mode (`.txt` / `.csv` / folder → one file per entry)
-- [ ] **P2-6a** Loudness normalization (`loudnorm`)
-- [ ] **P2-6b** Leading/trailing silence trim (`silenceremove`)
-- [ ] **P2-6c** Fade in / out
-- [ ] **P2-7** History panel with replay, open-folder, regenerate
-- [ ] **P2-8** SSML passthrough with pre-send validation
+- [x] **P2-1** Diacritization (tashkeel) with before/after review — *spike the library size first*
+- [x] **P2-2** Mixed Arabic/English per-segment voice switching
+- [x] **P2-3** Number and date normalization to Arabic words
+- [x] **P2-4** RTL right-alignment when content is predominantly Arabic
+- [x] **P2-5** Batch mode (`.txt` / `.csv` / folder → one file per entry)
+- [x] **P2-6a** Loudness normalization (`loudnorm`)
+- [x] **P2-6b** Leading/trailing silence trim (`silenceremove`)
+- [x] **P2-6c** Fade in / out
+- [x] **P2-7** History panel with replay, open-folder, regenerate
+- [ ] **P2-8** SSML passthrough — **BLOCKED, not implementable via edge-tts**
+- [x] **P2-9** *(unplanned)* Fix subtitle drift when trimming silence
+
+**Notes from the build:**
+
+- **2.8 is blocked.** edge-tts calls `escape(remove_incompatible_characters(text))`
+  before building its own SSML envelope, so user SSML is XML-escaped and spoken
+  aloud. Verified empirically: `<prosody rate="x-slow">hello</prosody>` comes back
+  as the words `prosody`, `rate`, `=`, `x-slow`, `hello`, `/`, `prosody`. Delivering
+  it would require either a fork of edge-tts's `mkssml`/`stream` path or talking to
+  the endpoint directly — both out of proportion to the feature. The rate/volume/
+  pitch sliders already cover what most SSML users want.
+- **2.1 ships as an optional dependency, not bundled.** mishkal plus its
+  dictionaries is ~102 MB installed against a ~50 MB app, and its output is only
+  sometimes right (`مرحبا` → `مُرْحِبًا`, `كيف حالك` → `كَيْف حَالِكُ`, both wrong).
+  The button is present but disabled unless `pip install mishkal` is done, and
+  every result goes through a before/after review before it touches the text.
+- **2.3 uses pyarabic** (1.7 MB, one small dep) and is a real requirement.
+- **Trimming silence shifted subtitles late**, since cues are timed against the
+  untrimmed audio. Trimming now runs as two measured passes so the head shift is
+  known and subtracted from every cue.
 
 ## Phase 3 — v2.0
 

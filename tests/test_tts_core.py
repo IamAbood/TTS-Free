@@ -372,3 +372,310 @@ class TestMakeCommunicate:
         c = core._make_communicate("hi", "en-US-AriaNeural",
                                    "+0%", "+0%", "+0Hz", True)
         assert c is not None
+
+
+# ---------------------------------------------------------------------------
+# Arabic text processing
+# ---------------------------------------------------------------------------
+class TestMapTextChunks:
+    def test_markers_survive_a_transform(self):
+        out = core.map_text_chunks("a [pause] b", str.upper)
+        assert out == "A [pause] B"
+
+    def test_every_marker_kind_survives(self):
+        text = "x [short-pause] y [pause] z [long-pause] w"
+        out = core.map_text_chunks(text, lambda s: "Q")
+        assert "[short-pause]" in out and "[pause]" in out and "[long-pause]" in out
+
+    def test_transform_sees_no_marker_text(self):
+        seen = []
+        core.map_text_chunks("a [pause] b", lambda s: seen.append(s) or s)
+        assert not any("pause" in s for s in seen)
+
+
+class TestArabicDetection:
+    def test_pure_arabic(self):
+        assert core.arabic_ratio("مرحبا") == 1.0
+
+    def test_pure_latin(self):
+        assert core.arabic_ratio("hello") == 0.0
+
+    def test_no_letters_is_zero(self):
+        assert core.arabic_ratio("123 !?") == 0.0
+
+    def test_is_mostly_arabic(self):
+        assert core.is_mostly_arabic("مرحبا بك hello")
+        assert not core.is_mostly_arabic("hello world مرحبا")
+
+
+class TestSplitByScript:
+    def test_pure_arabic_is_one_run(self):
+        assert core.split_by_script("مرحبا بك") == [("ar", "مرحبا بك")]
+
+    def test_pure_latin_is_one_run(self):
+        assert core.split_by_script("hello world") == [("latin", "hello world")]
+
+    def test_mixed_splits_into_two(self):
+        runs = core.split_by_script("مرحبا hello")
+        assert [s for s, _ in runs] == ["ar", "latin"]
+
+    def test_digits_do_not_fragment_a_run(self):
+        runs = core.split_by_script("عندي 3 كتب")
+        assert len(runs) == 1 and runs[0][0] == "ar"
+
+    def test_punctuation_does_not_fragment_a_run(self):
+        runs = core.split_by_script("hello, world!")
+        assert len(runs) == 1
+
+    def test_alternating_runs(self):
+        runs = core.split_by_script("مرحبا hello أهلا world")
+        assert [s for s, _ in runs] == ["ar", "latin", "ar", "latin"]
+
+    def test_no_text_is_no_runs(self):
+        assert core.split_by_script("   ") == []
+
+
+class TestPlanSegments:
+    def test_without_secondary_every_segment_uses_one_voice(self):
+        plan = core.plan_segments("مرحبا hello", DEFAULT_PAUSES, "V1")
+        assert plan == [("text", "مرحبا hello", "V1")]
+
+    def test_secondary_voice_takes_the_latin_run(self):
+        plan = core.plan_segments("مرحبا hello", DEFAULT_PAUSES, "AR", "EN")
+        assert plan == [("text", "مرحبا", "AR"), ("text", "hello", "EN")]
+
+    def test_pauses_are_preserved_between_voices(self):
+        plan = core.plan_segments("مرحبا [pause] hello", DEFAULT_PAUSES,
+                                  "AR", "EN")
+        assert [p[0] for p in plan] == ["text", "pause", "text"]
+        assert plan[0][2] == "AR" and plan[2][2] == "EN"
+
+    def test_pause_items_stay_two_tuples(self):
+        plan = core.plan_segments("a [pause] b", DEFAULT_PAUSES, "V")
+        pause = [p for p in plan if p[0] == "pause"][0]
+        assert len(pause) == 2 and pause[1] == 0.5
+
+    def test_empty_text_plans_nothing(self):
+        assert core.plan_segments("   ", DEFAULT_PAUSES, "V") == []
+
+
+# ---------------------------------------------------------------------------
+# Number normalization
+# ---------------------------------------------------------------------------
+@pytest.mark.skipif(not core.numbers_available(), reason="pyarabic not installed")
+class TestNormalizeNumbers:
+    def test_integer_is_spelled_out(self):
+        out = core.normalize_numbers("عندي 3 كتب")
+        assert "3" not in out and "ثلاث" in out
+
+    def test_arabic_indic_digits_are_handled(self):
+        out = core.normalize_numbers("عندي ٣ كتب")
+        assert "٣" not in out
+
+    def test_percent_gets_its_word(self):
+        assert "بالمئة" in core.normalize_numbers("15%")
+
+    def test_thousands_separator_is_stripped(self):
+        out = core.normalize_numbers("1,500")
+        assert "," not in out and "ألف" in out
+
+    def test_decimal_gets_a_separator_word(self):
+        assert "فاصلة" in core.normalize_numbers("3.5")
+
+    def test_markers_are_not_touched(self):
+        out = core.normalize_numbers("3 [pause] 4")
+        assert "[pause]" in out
+
+    def test_text_without_numbers_is_unchanged(self):
+        assert core.normalize_numbers("مرحبا بك") == "مرحبا بك"
+
+
+class TestSpokenText:
+    def test_disabled_leaves_text_alone(self):
+        assert core.spoken_text("3 كتب", numbers=False) == "3 كتب"
+
+
+# ---------------------------------------------------------------------------
+# Post-processing filter chain
+# ---------------------------------------------------------------------------
+class TestBuildFilters:
+    def test_nothing_enabled_is_empty(self):
+        assert core.build_filters() == ""
+
+    def test_normalize_uses_loudnorm(self):
+        assert "loudnorm" in core.build_filters(normalize=True)
+
+    def test_trim_reverses_to_reach_the_tail(self):
+        chain = core.build_filters(trim_silence=True)
+        assert chain.count("silenceremove") == 2
+        assert chain.count("areverse") == 2
+
+    def test_fade_needs_a_duration(self):
+        assert core.build_filters(fade=1.0) == ""
+        assert "afade" in core.build_filters(fade=1.0, duration=10)
+
+    def test_fade_is_skipped_when_clip_is_too_short(self):
+        assert core.build_filters(fade=1.0, duration=1.5) == ""
+
+    def test_fade_out_starts_before_the_end(self):
+        chain = core.build_filters(fade=2.0, duration=10)
+        assert "afade=t=out:st=8" in chain
+
+    def test_normalize_comes_after_trim(self):
+        chain = core.build_filters(normalize=True, trim_silence=True)
+        assert chain.index("silenceremove") < chain.index("loudnorm")
+
+
+# ---------------------------------------------------------------------------
+# Diacritization (optional dependency)
+# ---------------------------------------------------------------------------
+class TestDiacritics:
+    def test_availability_is_a_bool(self):
+        assert isinstance(core.diacritics_available(), bool)
+
+    def test_missing_dependency_explains_how_to_install(self, monkeypatch):
+        monkeypatch.setattr(core, "_tashkeel_engine", None)
+        real_import = __builtins__["__import__"] if isinstance(__builtins__, dict) \
+            else __builtins__.__import__
+
+        def blocked(name, *a, **k):
+            if name.startswith("mishkal"):
+                raise ImportError("no mishkal")
+            return real_import(name, *a, **k)
+
+        monkeypatch.setattr("builtins.__import__", blocked)
+        with pytest.raises(RuntimeError, match="pip install mishkal"):
+            core.add_diacritics("مرحبا")
+
+
+# ---------------------------------------------------------------------------
+# Batch input
+# ---------------------------------------------------------------------------
+class TestSafeFilename:
+    def test_uses_the_text_as_a_stem(self):
+        assert core.safe_filename("hello world", 1) == "001_hello world"
+
+    def test_strips_path_separators_and_wildcards(self):
+        name = core.safe_filename(r'a/b\c:d*e?f"g<h>i|j', 2)
+        assert not any(ch in name for ch in r'/\:*?"<>|')
+
+    def test_collapses_whitespace_and_newlines(self):
+        assert core.safe_filename("a\n\n  b\tc", 3) == "003_a b c"
+
+    def test_truncates_long_text(self):
+        assert len(core.safe_filename("x" * 500, 4)) <= 44
+
+    def test_index_only_when_text_is_unusable(self):
+        assert core.safe_filename("///", 5) == "005"
+
+    def test_no_trailing_dot_or_space(self):
+        # Windows silently rejects both at the end of a filename.
+        assert not core.safe_filename("hello...", 6).endswith(".")
+        assert not core.safe_filename("hello   ", 7).endswith(" ")
+
+    def test_arabic_text_is_kept(self):
+        assert "مرحبا" in core.safe_filename("مرحبا بك", 8)
+
+
+class TestReadBatchEntries:
+    def test_one_entry_per_line(self, tmp_path):
+        f = tmp_path / "b.txt"
+        f.write_text("one\ntwo\nthree\n", encoding="utf-8")
+        assert [t for _, t in core.read_batch_entries(str(f))] == [
+            "one", "two", "three"]
+
+    def test_blank_lines_and_comments_are_skipped(self, tmp_path):
+        f = tmp_path / "b.txt"
+        f.write_text("one\n\n# a comment\ntwo\n", encoding="utf-8")
+        assert len(core.read_batch_entries(str(f))) == 2
+
+    def test_arabic_lines_round_trip(self, tmp_path):
+        f = tmp_path / "b.txt"
+        f.write_text("مرحبا\nأهلا\n", encoding="utf-8")
+        assert [t for _, t in core.read_batch_entries(str(f))] == ["مرحبا", "أهلا"]
+
+    def test_folder_of_txt_files(self, tmp_path):
+        (tmp_path / "a.txt").write_text("first", encoding="utf-8")
+        (tmp_path / "b.txt").write_text("second", encoding="utf-8")
+        (tmp_path / "skip.md").write_text("ignored", encoding="utf-8")
+        entries = core.read_batch_entries(str(tmp_path))
+        assert [n for n, _ in entries] == ["a", "b"]
+        assert [t for _, t in entries] == ["first", "second"]
+
+    def test_folder_entries_use_the_filename_as_the_hint(self, tmp_path):
+        (tmp_path / "greeting.txt").write_text("hi", encoding="utf-8")
+        assert core.read_batch_entries(str(tmp_path))[0][0] == "greeting"
+
+    def test_empty_files_in_a_folder_are_skipped(self, tmp_path):
+        (tmp_path / "a.txt").write_text("   ", encoding="utf-8")
+        assert core.read_batch_entries(str(tmp_path)) == []
+
+    def test_empty_file_gives_no_entries(self, tmp_path):
+        f = tmp_path / "b.txt"
+        f.write_text("", encoding="utf-8")
+        assert core.read_batch_entries(str(f)) == []
+
+
+class TestFallbackCatalogConsistency:
+    """The offline list must agree with what the live catalog would produce.
+
+    When these drift, the dropdown visibly relabels itself as the catalog
+    loads and any label-based lookup (like the secondary voice) breaks.
+    """
+
+    @pytest.mark.parametrize("label,vid", core.VOICES)
+    def test_label_matches_the_voice_id(self, label, vid):
+        name = vid.split("-")[-1].replace("Neural", "")
+        assert label.endswith(f"- {name}")
+
+    @pytest.mark.parametrize("label,vid", core.VOICES)
+    def test_label_has_the_three_part_shape(self, label, vid):
+        assert label.count(" - ") == 2
+
+    @pytest.mark.parametrize("label,vid", core.VOICES)
+    def test_label_is_what_voice_label_would_build(self, label, vid):
+        locale_desc, gender, _ = label.split(" - ")
+        rebuilt = core.voice_label({
+            "ShortName": vid,
+            "Gender": gender,
+            "Locale": vid.rsplit("-", 1)[0],
+            "FriendlyName": f"Microsoft X Online (Natural) - {locale_desc}",
+        })
+        assert rebuilt == label
+
+    def test_default_secondary_voice_is_in_the_fallback_list(self):
+        assert core.DEFAULT_SECONDARY_VOICE in [v for _, v in core.VOICES]
+
+    def test_labels_are_unique(self):
+        labels = [l for l, _ in core.VOICES]
+        assert len(labels) == len(set(labels))
+
+
+class TestShiftWords:
+    def test_negative_shift_moves_earlier(self):
+        words = [{"start": 2.0, "end": 3.0, "text": "hi"}]
+        out = core.shift_words(words, -0.5)
+        assert out[0]["start"] == 1.5 and out[0]["end"] == 2.5
+
+    def test_never_goes_before_the_start_of_the_file(self):
+        words = [{"start": 0.1, "end": 0.4, "text": "hi"}]
+        out = core.shift_words(words, -5.0)
+        assert out[0]["start"] == 0.0 and out[0]["end"] == 0.0
+
+    def test_text_is_preserved(self):
+        words = [{"start": 1.0, "end": 2.0, "text": "مرحبا"}]
+        assert core.shift_words(words, 1.0)[0]["text"] == "مرحبا"
+
+    def test_empty_input(self):
+        assert core.shift_words([], -1.0) == []
+
+
+class TestTrimIsNotDoubleApplied:
+    """Trimming runs as its own measured pass, so build_filters must skip it."""
+
+    def test_pipeline_filter_chain_excludes_trim(self):
+        # This is the call generate_wav makes after trimming itself.
+        chain = core.build_filters(normalize=True, trim_silence=False,
+                                   fade=0.5, duration=10)
+        assert "silenceremove" not in chain
+        assert "loudnorm" in chain and "afade" in chain

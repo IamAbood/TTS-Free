@@ -12,9 +12,14 @@ datas = [("assets/icon.ico", "assets")]
 binaries = []
 hiddenimports = ["winsound"]  # imported in a try/except, so pin it explicitly
 
-# edge-tts and its network stack reach for modules dynamically, and
-# imageio-ffmpeg carries the ~84 MB ffmpeg binary we splice audio with.
-for package in ("edge_tts", "imageio_ffmpeg", "certifi"):
+# edge-tts and its network stack reach for modules dynamically,
+# imageio-ffmpeg carries the ~84 MB ffmpeg binary we splice audio with, and
+# pyarabic ships the data files it spells numbers out from.
+#
+# mishkal is deliberately absent: it would add ~100 MB for diacritization
+# that is only sometimes correct. Source users can pip install it and the
+# "Add diacritics" button lights up on its own.
+for package in ("edge_tts", "imageio_ffmpeg", "certifi", "pyarabic"):
     pkg_datas, pkg_binaries, pkg_hidden = collect_all(package)
     datas += pkg_datas
     binaries += pkg_binaries
