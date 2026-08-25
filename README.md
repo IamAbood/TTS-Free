@@ -9,6 +9,14 @@
 </p>
 
 <p align="center">
+  <a href="https://www.linkedin.com/in/abdulkareem-alsaou/">
+    <img src="https://img.shields.io/badge/Made%20by-Abdulkareem%20Alsaou-0a66c2?style=flat&logo=linkedin&logoColor=white" alt="Made by Abdulkareem Alsaou on LinkedIn">
+  </a>
+  <img src="https://img.shields.io/badge/license-MIT-4f46e5?style=flat" alt="MIT licensed">
+  <img src="https://img.shields.io/badge/voices-322-4f46e5?style=flat" alt="322 voices">
+</p>
+
+<p align="center">
   <img src="assets/screenshot.png" alt="Polyvox in dark mode" width="330">
   <img src="assets/screenshot-light.png" alt="Polyvox in light mode" width="330">
   <img src="assets/screenshot-settings.png" alt="The Settings screen" width="330">
@@ -405,3 +413,13 @@ being installed on the machine.
 | [requirements-dev.txt](requirements-dev.txt) | Test dependencies |
 | [tests/](tests/) | Test suite (`python -m pytest tests/ -q`) |
 | [ROADMAP.md](ROADMAP.md) | Planned work, phase by phase |
+
+---
+
+## Author
+
+**Abdulkareem Alsaou**
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-Abdulkareem%20Alsaou-0a66c2?style=flat&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/abdulkareem-alsaou/)
+
+Polyvox is MIT licensed — see [LICENSE](LICENSE). If you use it for something,
+a link back is appreciated but not required.

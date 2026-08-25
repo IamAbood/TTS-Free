@@ -177,3 +177,33 @@ class TestWidgetTiles:
                 for state in states:
                     name = f"{theme}-{role}-{state}.png"
                     assert os.path.exists(os.path.join(folder, name)), name
+
+
+class TestAttribution:
+    """The credit link is the one place the app points at a person."""
+
+    def test_author_is_set(self):
+        import tts_core
+        assert tts_core.AUTHOR.strip()
+
+    def test_author_url_is_the_linkedin_profile(self):
+        import tts_core
+        assert tts_core.AUTHOR_URL == (
+            "https://www.linkedin.com/in/abdulkareem-alsaou/")
+
+    def test_open_url_refuses_anything_that_is_not_http(self):
+        # The opener must never be talked into launching a local path.
+        import tts_core
+        for bad in ("file:///C:/Windows/System32/calc.exe", "C:/evil.bat",
+                    "javascript:alert(1)", "", None):
+            assert tts_core.open_url(bad) is False
+
+    @pytest.mark.parametrize("name", ["dark", "light"])
+    def test_link_colour_is_readable_on_a_card(self, name):
+        theme = gui.THEMES[name]
+        assert _contrast(theme["LINKEDIN"], theme["CARD"]) >= 4.5
+
+    @pytest.mark.parametrize("name", ["dark", "light"])
+    def test_link_hover_is_still_readable(self, name):
+        theme = gui.THEMES[name]
+        assert _contrast(theme["LINKEDIN_HOVER"], theme["CARD"]) >= 3.0

@@ -8,6 +8,11 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## 2.1.1
 
+### Added
+
+- Author credit with a link to LinkedIn, on the Settings screen and in
+  the README.
+
 ### Fixed
 
 - **Copy and paste did nothing in the text box on a non-Latin keyboard

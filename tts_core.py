@@ -30,6 +30,25 @@ import imageio_ffmpeg
 # ---------------------------------------------------------------------------
 __version__ = "2.1.1"
 
+AUTHOR = "Abdulkareem Alsaou"
+AUTHOR_URL = "https://www.linkedin.com/in/abdulkareem-alsaou/"
+
+
+def open_url(url):
+    """Open a link in the user's browser. Returns True if it went out.
+
+    webbrowser rather than the shell handlers used for files: it is the one
+    path that behaves the same on Windows, macOS and Linux for an http(s)
+    URL, and it will not try to execute anything local.
+    """
+    if not str(url).startswith(("http://", "https://")):
+        return False
+    try:
+        import webbrowser
+        return bool(webbrowser.open(url))
+    except Exception:
+        return False
+
 FROZEN = getattr(sys, "frozen", False)
 
 # Keeps ffmpeg from flashing a console window on every segment. Evaluates to

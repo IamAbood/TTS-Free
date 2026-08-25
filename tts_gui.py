@@ -26,6 +26,8 @@ from tkinter import ttk, filedialog, messagebox
 import edge_tts
 
 from tts_core import (
+    AUTHOR,
+    AUTHOR_URL,
     Cancelled,
     DEFAULT_SECONDARY_VOICE,
     FORMATS,
@@ -47,6 +49,7 @@ from tts_core import (
     offline_available,
     offline_voice_for,
     offline_voices,
+    open_url,
     numbers_available as _numbers_available,
     play_audio,
     playback_available,
@@ -95,6 +98,8 @@ THEMES = {
         "ERR": "#f87171",
         "ON_ACCENT": "#ffffff",
         "ON_WARN": "#1f2937",
+        "LINKEDIN": "#4aa8ef",       # lifted for a dark ground
+        "LINKEDIN_HOVER": "#7cc2f5",
     },
     "light": {
         "BG": "#f4f6fb",
@@ -116,6 +121,8 @@ THEMES = {
         "ERR": "#b91c1c",
         "ON_ACCENT": "#ffffff",
         "ON_WARN": "#ffffff",
+        "LINKEDIN": "#0a66c2",       # LinkedIn brand blue
+        "LINKEDIN_HOVER": "#004182",
     },
 }
 
@@ -367,6 +374,17 @@ class App:
                   bordercolor=[("active", BTN)],
                   foreground=[("disabled", TEXT_DIM), ("active", TEXT)])
 
+        style.configure("Link.TButton", background=CARD, foreground=LINKEDIN,
+                        bordercolor=CARD, lightcolor=CARD, darkcolor=CARD,
+                        focuscolor=CARD, relief="flat",
+                        font=("Segoe UI Semibold", 10), padding=(SP_S, SP_XS))
+        style.map("Link.TButton",
+                  background=[("active", CARD)],
+                  lightcolor=[("active", CARD)],
+                  darkcolor=[("active", CARD)],
+                  bordercolor=[("active", CARD)],
+                  foreground=[("active", LINKEDIN_HOVER)])
+
         # Inputs ---------------------------------------------------------
         style.configure("TCombobox", padding=4, fieldbackground=FIELD,
                         background=BTN, foreground=TEXT,
@@ -527,6 +545,17 @@ class App:
             widget.pack(side="left")
             if label == "Voices":
                 self.voice_total_lbl = widget
+
+        # Credit sits in About rather than in a group of its own: another
+        # section header would push it off the bottom of the page.
+        credit = ttk.Frame(g, style="Card.TFrame")
+        credit.pack(fill="x", pady=SP_XS // 2)
+        ttk.Label(credit, text="Made by", style="Card.TLabel",
+                  width=14).pack(side="left")
+        ttk.Label(credit, text=AUTHOR, style="Muted.TLabel").pack(side="left")
+        ttk.Button(credit, text="LinkedIn", style="Link.TButton",
+                   command=lambda: open_url(AUTHOR_URL)).pack(
+                       side="left", padx=(SP_S, 0))
 
         buttons = ttk.Frame(g, style="Card.TFrame")
         buttons.pack(fill="x", pady=(SP_M, 0))
@@ -962,9 +991,10 @@ class App:
         # otherwise hand the quiet buttons a filled face and flatten the
         # primary/secondary/tertiary hierarchy. Give it a face-less layout.
         try:
-            style.layout("Ghost.TButton", [
-                ("Button.padding", {"sticky": "nsew", "children": [
-                    ("Button.label", {"sticky": "nsew"})]})])
+            for flat in ("Ghost.TButton", "Link.TButton"):
+                style.layout(flat, [
+                    ("Button.padding", {"sticky": "nsew", "children": [
+                        ("Button.label", {"sticky": "nsew"})]})])
         except tk.TclError:
             pass
 
