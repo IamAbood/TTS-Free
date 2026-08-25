@@ -1,14 +1,17 @@
 # Arabic TTS Studio
 
 Turn typed text into spoken audio with real Arabic neural voices, saved as a
-`.wav` file. It uses Microsoft Edge's free voices — no API key, no account,
-no cost.
+`.wav`, `.mp3`, `.m4a` or `.ogg` file — with optional subtitles. It uses
+Microsoft Edge's free voices — no API key, no account, no cost.
 
 ![Arabic TTS Studio](assets/screenshot.png)
 
-- Voice picker with instant preview (Egyptian, Saudi, UAE, Jordanian, Kuwaiti, English)
-- Speed / volume / pitch sliders
+- Searchable picker covering every free Edge voice (300+, Arabic listed first)
+- Speed / volume / pitch sliders, with preview of your own selected text
 - Pause markers you can drop into the text, with adjustable lengths
+- Exports **WAV, MP3, M4A or OGG** — optionally with a matching `.srt` subtitle file
+- Segments render in parallel, and a long job can be cancelled mid-run
+- Your voice, sliders and output folder are remembered between launches
 - Live progress bar, and play/stop for the result
 - Dark interface, including the Windows title bar
 
@@ -68,7 +71,9 @@ When the window opens, you're ready.
 
 ### Step 1. Pick a voice
 
-Choose one from the **Voice** dropdown at the top.
+Choose one from the **Voice** dropdown at the top. Every free Edge voice is
+listed — over 300 of them, with the Arabic ones first. Type in the **Filter**
+box below the dropdown to narrow it down (try `Egypt`, `Female`, or `Saudi`).
 
 | Voice | Accent |
 |---|---|
@@ -77,14 +82,22 @@ Choose one from the **Voice** dropdown at the top.
 | Fatima / Hamdan | Arabic — UAE |
 | Sana | Arabic — Jordanian |
 | Noura | Arabic — Kuwaiti |
+| Amina / Ismael | Arabic — Algerian |
+| Laila / Ali | Arabic — Bahraini |
 | Aria / Guy | English — US |
 | Sonia | English — UK |
 
+> The full list is fetched when the app starts. Without internet you still get
+> the built-in shortlist above, so the app always opens.
+
 ### Step 2. Hear what it sounds like
 
-Click **▶ Preview**. The app speaks a short fixed sample in the selected voice,
-using your current speed/volume/pitch settings. This is the fastest way to
-compare voices without generating a whole file.
+Click **▶ Preview**. The app speaks a short sample in the selected voice, using
+your current speed/volume/pitch settings. This is the fastest way to compare
+voices without generating a whole file.
+
+> **Tip:** select some of your own text first and Preview speaks *that* instead
+> of the stock sample — handy for checking one awkward phrase.
 
 ### Step 3. Type your text
 
@@ -121,26 +134,45 @@ To change how long each one lasts, edit the numbers in the
 
 Leave them all at 0 for the voice's natural sound.
 
-### Step 6. Choose where to save
+### Step 6. Choose a format and where to save
+
+Pick a **Format** — `wav`, `mp3`, `m4a` or `ogg`. WAV is uncompressed and large
+(about 14 MB for five minutes); MP3 and M4A are roughly a tenth of that.
+
+Tick **Also write subtitles (.srt)** if you want a subtitle file alongside the
+audio, timed to the words actually spoken — inserted pauses included. It lands
+next to the audio with the same name.
 
 The **Output file** box already contains a path — by default, `output.wav`
 right next to the app. Click **Browse...** to pick a different folder or name.
+Changing the format updates the extension for you.
 
-> If you generate twice without changing the name, the second run overwrites
-> the first. Give each one its own filename to keep them.
+> If a file of that name already exists, the app asks before replacing it.
 
 ### Step 7. Generate
 
-Click **Generate WAV**.
+Click **Generate**.
 
-The progress bar shows which part is being synthesized. Longer text takes
-longer, since each segment is fetched from Microsoft's servers. When it
-finishes, the status line turns green and shows where the file was saved.
+The progress bar shows how many parts are done. Parts are fetched from
+Microsoft's servers several at a time, so a long script with many pause markers
+finishes several times faster than it used to. While it runs, the button turns
+into **Cancel** — press it to stop and keep your existing file untouched. When
+it finishes, the status line turns green and shows where the file was saved.
 
 ### Step 8. Listen
 
-Click **▶ Play** to hear the result, or **■ Stop** to stop playback. Your
-`.wav` file is now saved and you can use it anywhere.
+Click **▶ Play** to hear the result, or **■ Stop** to stop playback.
+**Open folder** reveals the file in Explorer. Your audio is now saved and you
+can use it anywhere.
+
+### Keyboard shortcuts
+
+| Keys | Action |
+|---|---|
+| `Ctrl` + `Enter` | Generate |
+| `Ctrl` + `P` | Preview |
+| `Ctrl` + `S` | Browse for an output file |
+| `Space` | Play / stop (when not typing) |
 
 ---
 
@@ -155,7 +187,10 @@ Click **▶ Play** to hear the result, or **■ Stop** to stop playback. Your
 | **"Could not convert the audio"** | The bundled ffmpeg failed. The dialog shows its actual complaint — usually a full disk or a locked output file. |
 | **Saved somewhere unexpected** | If the app sits in a protected folder, it saves to your Documents folder instead. The green status line always shows the full path it used. |
 | **Cannot save / permission denied** | Use **Browse...** to pick a folder you own, such as Documents or Desktop. |
-| **Play does nothing** | Playback is Windows-only. Check your volume — the `.wav` file itself is still saved correctly. |
+| **Play does nothing** | Playback is Windows-only. Check your volume — the audio file itself is still saved correctly. Non-WAV formats open in your default player. |
+| **No `.srt` was written** | Subtitles need the **Also write subtitles** box ticked before you generate. |
+| **Subtitles drift out of sync** | Timings come from the voice itself and account for your pause markers. If they still look wrong, please open an issue with the text that caused it. |
+| **Settings were not remembered** | They save when you close the window normally. Force-quitting skips the save. |
 | **Nothing is spoken for part of the text** | Check your pause markers are spelled exactly, including the square brackets. |
 
 ---
@@ -181,6 +216,20 @@ There is also a minimal command-line version with no window:
 ```
 python tts.py
 ```
+
+> `tts.py` is deliberately bare — it predates most of the features above and
+> only does voice selection plus a `.wav` file.
+
+### Step 3. Run the tests (optional)
+
+```
+pip install -r requirements-dev.txt
+python -m pytest tests/ -q
+```
+
+The suite covers the parts that can break quietly — pause parsing, subtitle
+timing and grouping, WAV stitching, settings, and the voice catalog. It needs
+no network and no ffmpeg.
 
 ---
 
@@ -232,6 +281,6 @@ being installed on the machine.
 | [build.bat](build.bat) | One-command build |
 | [assets/make_icon.py](assets/make_icon.py) | Draws `assets/icon.ico` (build-time only) |
 | [requirements.txt](requirements.txt) | Runtime dependencies |
-
-
-and now a text 
+| [requirements-dev.txt](requirements-dev.txt) | Test dependencies |
+| [tests/](tests/) | Test suite (`python -m pytest tests/ -q`) |
+| [ROADMAP.md](ROADMAP.md) | Planned work, phase by phase |

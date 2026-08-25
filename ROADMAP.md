@@ -1,0 +1,302 @@
+# Arabic TTS Studio — Roadmap
+
+Three phases, each a shippable release. Phase 1 makes the existing app faster
+and more useful; Phase 2 makes it specifically good at *Arabic*; Phase 3 makes
+it a maintainable product rather than a single script.
+
+Effort key: **S** ≈ under an hour · **M** ≈ a few hours · **L** ≈ a day or more
+
+---
+
+## Phase 1 — Faster, more capable, fewer sharp edges
+
+**Target: v1.1** · Theme: get the most user-visible value out of code that
+already exists. Nothing here requires a new dependency.
+
+### 1.1 Parallel segment synthesis — **M**
+
+`generate_wav` currently calls `asyncio.run()` once per text segment
+([tts_gui.py:286](tts_gui.py#L286)), so every segment pays a full event-loop
+setup plus a serial network round-trip.
+
+- Restructure into a single `asyncio.run()` driving `asyncio.gather`
+- Bound concurrency with `asyncio.Semaphore(4)` so the Edge endpoint doesn't throttle
+- Progress callback must stay ordered — report *completed count*, not segment index
+
+*Done when:* text with 10 pause markers generates 3–5× faster, and the progress
+bar still advances monotonically.
+
+### 1.2 SRT / VTT subtitle export — **M**
+
+The highest feature-per-line win available. edge-tts already emits
+`WordBoundary` events that are currently thrown away.
+
+- Switch `_synth_mp3` from `communicate.save()` to iterating `communicate.stream()`
+- Feed boundaries into `edge_tts.SubMaker`
+- Offset each segment's timings by the accumulated duration of everything before
+  it, **including inserted silences**
+- Write `<output>.srt` alongside the audio; checkbox in the Output group
+
+*Done when:* a multi-segment clip with pauses produces subtitles that stay in
+sync to the end of the file.
+
+*Depends on:* 1.1 (both rewrite the same synthesis loop — do them together).
+
+### 1.3 Export formats beyond WAV — **S**
+
+24 kHz mono WAV is ~14 MB for five minutes. ffmpeg is already bundled.
+
+- Format dropdown: WAV · MP3 · M4A · OGG
+- Keep the internal splice pipeline on WAV; encode once at the end
+- Swap the file extension in the Output box when the format changes
+- Update the `filedialog` filter in `_browse` to match
+
+### 1.4 Cancel a running generation — **S**
+
+Long jobs are currently uninterruptible short of killing the window.
+
+- `threading.Event` checked between segments inside `generate_wav`
+- Generate button becomes "Cancel" while a job runs
+- Clean up temp segment files on cancel (the existing `finally` block covers this)
+
+### 1.5 Bug fixes — **S** each
+
+- **Mousewheel hijack** — `bind_all("<MouseWheel>")` at
+  [tts_gui.py:525](tts_gui.py#L525) steals scroll from the text box. Bind to the
+  canvas with `<Enter>`/`<Leave>` instead, and give the Text widget its own scrollbar.
+- **Preview temp-file collision** — fixed path `tts_preview.wav`
+  ([tts_gui.py:633](tts_gui.py#L633)) collides across instances, and re-previewing
+  during playback can hit a Windows sharing violation. Call `_stop()` first; use a
+  per-instance filename.
+- **Regenerate-while-playing** — same lock issue on the output file. Stop playback
+  before writing.
+- **Output path not validated up front** — a bad or read-only destination only
+  fails *after* every segment is synthesized. Check writability before starting.
+- **Overwrite confirmation** — silent overwrite is documented in the README as
+  expected; prompt, or auto-increment to `output2.wav`.
+- **Dead code** — `self._preview_tmp` ([tts_gui.py:331](tts_gui.py#L331)) is
+  assigned and never read.
+
+### 1.6 Settings persistence — **S**
+
+Voice, sliders, pause lengths, output folder, and format reset on every launch.
+
+- JSON at `%APPDATA%\ArabicTTSStudio\settings.json`, written on close
+- Missing or corrupt file falls back to current defaults, never crashes
+
+### 1.7 Full voice catalog — **M**
+
+[tts_gui.py:145](tts_gui.py#L145) hardcodes 11 voices; edge-tts exposes 400+.
+
+- `edge_tts.list_voices()` on a background thread at startup
+- Group by language, with a filter box
+- Keep the current 11 as an offline fallback so the app still opens without network
+
+### 1.8 Keyboard shortcuts — **S**
+
+Ctrl+Enter generate · Ctrl+P preview · Space play/stop · Ctrl+S browse.
+
+### 1.9 Preview the selected text — **S**
+
+`_preview` always speaks a fixed sample. If there's a selection in the text box,
+speak that instead — far more useful for checking one tricky phrase.
+
+---
+
+## Phase 2 — Actually good at Arabic
+
+**Target: v1.2** · Theme: the features that justify the name. This is where the
+tool stops being "a generic edge-tts GUI" and becomes worth choosing.
+
+### 2.1 Diacritization (tashkeel) — **L**
+
+The single biggest quality lever for Arabic. Undiacritized text forces the neural
+voice to guess vowels, and it guesses wrong on ambiguous words.
+
+- "Add diacritics" button using `mishkal` (or comparable)
+- Show a before/after diff so the user can review before synthesizing
+- Must be optional and reversible — never silently rewrite the user's text
+- Evaluate the size cost first: this may need to be an optional download rather
+  than bundled into the `.exe`
+
+### 2.2 Mixed Arabic/English voice switching — **M**
+
+Detect script runs and synthesize each with its matching voice, then splice.
+`_stitch` ([tts_gui.py:242](tts_gui.py#L242)) already supports this — segments
+just need a per-segment voice instead of one global voice.
+
+- Extend `parse_text` to return `('text', str, voice_override)`
+- Secondary "Latin-script voice" dropdown
+- Toggle to disable, for users who want one voice throughout
+
+### 2.3 Number and date normalization — **M**
+
+"2024" and "15%" are read inconsistently. Expand to Arabic words before synthesis.
+Preview the normalized text so the user can see what will actually be spoken.
+
+### 2.4 RTL text display — **S**
+
+The Text widget ([tts_gui.py:558](tts_gui.py#L558)) is always left-aligned.
+Right-align when the content is predominantly Arabic.
+
+### 2.5 Batch mode — **M**
+
+Drop in a `.txt`, `.csv`, or folder; generate one file per line or per input file.
+Useful for dubbing decks, flashcards, IVR prompts. The core is already a clean
+function — this is mostly GUI plus a naming template.
+
+### 2.6 Audio post-processing — **S** each
+
+One ffmpeg filter string apiece, on the encode pass added in 1.3:
+
+- Loudness normalization (`loudnorm`) — matters when mixing several voices
+- Leading/trailing silence trim (`silenceremove`)
+- Fade in / out
+
+### 2.7 History panel — **M**
+
+Last N generated files with re-play, open-containing-folder, and
+regenerate-with-same-settings. Also softens the overwrite problem from 1.5.
+
+### 2.8 SSML passthrough — **M**
+
+An "advanced" mode accepting raw SSML — emphasis, per-word rate, phoneme
+overrides — instead of only the three global sliders. Validate before sending so
+a malformed tag produces a clear error rather than a network failure.
+
+---
+
+## Phase 3 — A real product
+
+**Target: v2.0** · Theme: run everywhere, fail gracefully, ship repeatably.
+
+### 3.1 Test suite — **M**
+
+Currently zero tests. `parse_text`, `_signed_pct`, `_signed_hz`, and `_stitch`
+are pure and trivially testable.
+
+- `tests/` with pytest; start with the pure functions
+- Add a network-mocked test for `generate_wav`'s segment ordering
+- This should ideally land *before* the Phase 1 rewrites, as a safety net
+
+### 3.2 Cross-platform playback — **M**
+
+`winsound` is Windows-only, so Play and Preview are dead on macOS and Linux even
+though generation works fine. Shell out to `afplay`/`aplay`, or use `simpleaudio`.
+
+### 3.3 Network resilience — **S**
+
+The Edge endpoint occasionally 403s or drops.
+
+- Three retries with exponential backoff
+- Distinguish network errors from ffmpeg errors in the dialog, instead of the
+  current catch-all message
+
+### 3.4 Long-text chunking — **S**
+
+Very long single segments can fail or time out. Auto-split on sentence boundaries
+above ~1000 characters, transparently.
+
+### 3.5 Offline fallback — **M**
+
+The app is completely non-functional without internet. A SAPI5 (`pyttsx3`)
+fallback produces worse audio but keeps the app usable on a flaky connection.
+Label it clearly in the UI so nobody mistakes it for the neural voices.
+
+### 3.6 Shared core module — **S**
+
+`tts.py` has drifted from the GUI — different voice list, no pause markers, no
+sliders. Extract the audio core into `tts_core.py` and have both import it, or
+document in the README that the CLI is intentionally minimal.
+
+### 3.7 Release engineering — **M**
+
+- `__version__` in one place, surfaced in the window title and `version_info.txt`
+- `LICENSE` and `CHANGELOG.md` — currently nobody knows if they may use this
+- GitHub Actions workflow: build the `.exe` on tag, attach to a release with a
+  published SHA-256 so users can verify the download
+- Optional: code signing, which also removes the SmartScreen warning documented
+  in the README
+
+---
+
+## Sequencing notes
+
+- **1.1 and 1.2 must be done together** — both rewrite the synthesis loop.
+- **3.1 (tests) is listed in Phase 3 but is best pulled forward** to just before
+  1.1, so the parallelization rewrite has a safety net.
+- **1.3 (encode pass) unblocks 2.6** — the post-processing filters attach to the
+  same ffmpeg invocation.
+- **2.1 (diacritization) is the only item with real dependency risk.** Prototype
+  the library and check its packaged size before committing to it.
+
+---
+
+## Out of scope (for now)
+
+- Cloud/paid TTS providers (ElevenLabs, Azure paid tier) — free-and-no-API-key is
+  the whole premise
+- Voice cloning
+- A web version
+- Real-time streaming playback while synthesizing
+
+---
+
+# TODO
+
+## Phase 1 — v1.1  ✅ complete
+
+- [x] **P1-0** Pull tests forward: pytest scaffold covering `parse_text`, `_signed_pct`, `_signed_hz`, `_stitch` *(safety net for the rewrites below)*
+- [x] **P1-1** Parallel segment synthesis — single `asyncio.run` + `gather` + `Semaphore(4)`
+- [x] **P1-2** SRT/VTT export with silence-aware timing offsets *(own composer, not `SubMaker` — see note)*
+- [x] **P1-3** Export formats: WAV · MP3 · M4A · OGG (single encode pass at the end)
+- [x] **P1-4** Cancel button — `threading.Event`, Generate ⇄ Cancel swap
+- [x] **P1-5a** Fix mousewheel hijack; give the Text widget its own scrollbar
+- [x] **P1-5b** Fix preview temp-file collision + stop playback before regenerating
+- [x] **P1-5c** Fix output-file lock when regenerating during playback
+- [x] **P1-5d** Validate output path writability *before* synthesis starts
+- [x] **P1-5e** Overwrite confirmation (or auto-increment filename)
+- [x] **P1-5f** Remove dead `self._preview_tmp`
+- [x] **P1-6** Settings persistence to `%APPDATA%\ArabicTTSStudio\settings.json`
+- [x] **P1-7** Full voice catalog via `list_voices()`, with filter + offline fallback
+- [x] **P1-8** Keyboard shortcuts (Ctrl+Enter, Ctrl+P, Space, Ctrl+S)
+- [x] **P1-9** Preview the selected text instead of the fixed sample
+- [x] **P1-10** *(unplanned)* Fix cross-thread Tk updates — worker threads now
+  hand work to the UI through a queue drained on the Tk thread
+
+**Notes from the build:**
+
+- `SubMaker` was dropped in favour of a local SRT composer. Its API has churned
+  across edge-tts versions (`create_sub`/`generate_subs` → `feed`/`get_srt`) and
+  it cannot express the per-segment time offsets that inserted silences need.
+- edge-tts 7 defaults to `boundary="SentenceBoundary"`; word timings have to be
+  requested explicitly, with a fallback for older versions that lack the argument.
+- `root.after()` from a worker thread registers a callback but does not reliably
+  wake the event loop, so the voice catalog silently never applied. All
+  background→UI traffic now goes through `App._ui` / `App._pump`.
+
+## Phase 2 — v1.2
+
+- [ ] **P2-1** Diacritization (tashkeel) with before/after review — *spike the library size first*
+- [ ] **P2-2** Mixed Arabic/English per-segment voice switching
+- [ ] **P2-3** Number and date normalization to Arabic words
+- [ ] **P2-4** RTL right-alignment when content is predominantly Arabic
+- [ ] **P2-5** Batch mode (`.txt` / `.csv` / folder → one file per entry)
+- [ ] **P2-6a** Loudness normalization (`loudnorm`)
+- [ ] **P2-6b** Leading/trailing silence trim (`silenceremove`)
+- [ ] **P2-6c** Fade in / out
+- [ ] **P2-7** History panel with replay, open-folder, regenerate
+- [ ] **P2-8** SSML passthrough with pre-send validation
+
+## Phase 3 — v2.0
+
+- [ ] **P3-1** Expand test suite; network-mocked `generate_wav` ordering test
+- [ ] **P3-2** Cross-platform playback (`afplay` / `aplay` / `simpleaudio`)
+- [ ] **P3-3** Retry with exponential backoff; distinguish network vs ffmpeg errors
+- [ ] **P3-4** Long-text chunking on sentence boundaries above ~1000 chars
+- [ ] **P3-5** Offline SAPI5 fallback, clearly labeled in the UI
+- [ ] **P3-6** Extract shared `tts_core.py`; reconcile `tts.py` with the GUI
+- [ ] **P3-7a** Single `__version__`, surfaced in title bar and `version_info.txt`
+- [ ] **P3-7b** Add `LICENSE` and `CHANGELOG.md`
+- [ ] **P3-7c** GitHub Actions: build `.exe` on tag, attach to release with SHA-256
+- [ ] **P3-7d** *(optional)* Code signing to clear the SmartScreen warning
