@@ -220,6 +220,43 @@ document in the README that the CLI is intentionally minimal.
 
 ---
 
+## Phase 4 — Identity and interface
+
+**Target: v2.1** · Theme: the app outgrew its name. It speaks 300+ voices
+across every language edge-tts offers, and the interface should look like a
+product rather than a utility.
+
+### 4.1 Rename to Polyvox — **M**
+
+*poly* (many) + *vox* (voice). The Arabic features stay; they are no longer
+the whole product.
+
+- Rename across code, build, CI, docs and the executable
+- Settings move to `%APPDATA%\Polyvox`, reading the old location once so the
+  rename does not reset anyone
+
+### 4.2 Logo — **M**
+
+An "S" (for Alsaou) built from two arcs, with sound rings radiating off it so
+it reads as a voice rather than a monogram. Drawn procedurally at build time
+by `assets/make_icon.py`.
+
+*Done when:* it still reads at 32px, where an app icon actually lives.
+
+### 4.3 Light theme and toggle — **L**
+
+- Two palettes sharing one token set, switched at runtime from the header
+- The Windows title bar follows the theme
+- Choice is remembered between launches
+
+### 4.4 Interface polish — **M**
+
+- One 4px spacing scale instead of ad-hoc gaps
+- Three button weights: primary, secondary, and a quiet tertiary
+- Wider, solid slider handles; slimmer progress bar; footer separator
+
+---
+
 ## Sequencing notes
 
 - **1.1 and 1.2 must be done together** — both rewrite the synthesis loop.
@@ -341,3 +378,40 @@ document in the README that the CLI is intentionally minimal.
   so it cannot drift.
 - **LICENSE is MIT** as a conventional default — swap it if you want something
   else, since only the owner can make that call.
+
+## Phase 4 — v2.1  ✅ complete
+
+- [x] **P4-1** Rename to Polyvox everywhere, with settings migration
+- [x] **P4-2** S-mark logo, generated at build time (`icon.ico`, `logo.png`,
+  `logo48.png`, `wordmark.png`)
+- [x] **P4-3** Light + dark themes with a header toggle, persisted
+- [x] **P4-4** Spacing scale, button hierarchy, slider and footer polish
+- [x] **P4-5** *(unplanned)* Preview now speaks the selected voice's own
+  language instead of always Arabic
+- [x] **P4-6** *(unplanned)* Fix WCAG AA failure on the primary button
+- [x] **P4-7** *(unplanned)* Cancel the queued UI tick on close, so exiting
+  no longer prints a Tcl error
+
+**Notes from the build:**
+
+- **Contrast is now enforced by tests.** `tests/test_theme.py` checks both
+  palettes for WCAG AA on body text, AA-large on muted text, and 3:1 non-text
+  contrast on accents and status colours. It caught the primary button at
+  4.47:1 against white; the dark accent was deepened to `#5850ec` (5.6:1).
+- **PIL draws an arc's width inward** from its bounding box, so round end caps
+  placed on the nominal radius bulge outside the stroke. The logo's S looked
+  lumpy until the bounding box was grown by half the stroke.
+- **clam genuinely couples the Scale's parts.** A quiet track with an accent
+  handle is not expressible: any `bordercolor` differing from `background`
+  surfaces as grip lines across the handle. The handle was widened to 26px
+  instead, which fixes the "stray block" look without fighting the theme.
+- **Not restructured into tabs or a sidebar.** With seven groups stacked, the
+  Output and Recent files sections still need scrolling on an 820px window.
+  A notebook would fix it, but that is a layout decision, not a polish one.
+
+### Still open
+
+- [ ] **P4-8** Reduce vertical scrolling — the lower half of the form is below
+  the fold. Tabs (Voice / Text / Output / Extras) are the obvious fix, and
+  would be a deliberate layout change rather than more polish.
+- [ ] **P3-7d** *(optional)* Code signing — needs a paid certificate

@@ -119,6 +119,10 @@ THEMES = {
 
 DEFAULT_THEME = "dark"
 
+# One 4px spacing scale, so gaps between rows, groups and panes relate to
+# each other instead of each being whatever looked right at the time.
+SP_XS, SP_S, SP_M, SP_L, SP_XL = 4, 8, 12, 16, 24
+
 # The token names are used as plain globals all through the GUI, so switching
 # theme rebinds them in one place rather than threading a palette object
 # through every widget call. Widgets created with a colour baked in are
@@ -272,6 +276,7 @@ class App:
         style.configure("Group.TLabelframe.Label", background=BG,
                         foreground=ACCENT_LIGHT,
                         font=("Segoe UI Semibold", 10))
+        style.configure("TSeparator", background=BORDER)
         style.configure("Card.TCheckbutton", background=CARD,
                         foreground=TEXT_MUTED, font=("Segoe UI", 9),
                         focuscolor=CARD)
@@ -315,6 +320,20 @@ class App:
                   background=[("pressed", ACCENT_DARK), ("active", WARN)],
                   lightcolor=[("pressed", ACCENT_DARK), ("active", WARN)],
                   darkcolor=[("pressed", ACCENT_DARK), ("active", WARN)])
+
+        # Tertiary actions (Stop, Open folder) sit quietly until hovered, so
+        # the row reads primary -> secondary -> tertiary rather than as four
+        # buttons of equal importance.
+        style.configure("Ghost.TButton", background=BG, foreground=TEXT_MUTED,
+                        bordercolor=BG, lightcolor=BG, darkcolor=BG,
+                        focuscolor=BG, relief="flat",
+                        font=("Segoe UI", 10), padding=6)
+        style.map("Ghost.TButton",
+                  background=[("disabled", BG), ("active", BTN)],
+                  lightcolor=[("active", BTN)],
+                  darkcolor=[("active", BTN)],
+                  bordercolor=[("active", BTN)],
+                  foreground=[("disabled", TEXT_DIM), ("active", TEXT)])
 
         # Inputs ---------------------------------------------------------
         style.configure("TCombobox", padding=4, fieldbackground=FIELD,
@@ -378,21 +397,23 @@ class App:
         self.root.option_add("*TCombobox*Listbox.font", ("Segoe UI", 10))
 
     def _group(self, parent, title):
+        # SP_M, not SP_L: with seven groups stacked, the extra 4px each side
+        # costs ~56px of vertical room and pushes Output below the fold.
         lf = ttk.Labelframe(parent, text=title, style="Group.TLabelframe",
-                            padding=12)
-        lf.pack(fill="x", pady=(0, 12))
+                            padding=SP_M)
+        lf.pack(fill="x", pady=(0, SP_M))
         inner = ttk.Frame(lf, style="Card.TFrame")
         inner.pack(fill="x")
         return inner
 
     # --- layout --------------------------------------------------------
     def _build(self):
-        outer = ttk.Frame(self.root, padding=(16, 16, 16, 12))
+        outer = ttk.Frame(self.root, padding=(SP_L, SP_L, SP_L, SP_M))
         outer.pack(fill="both", expand=True)
 
         # Header (fixed, top) -------------------------------------------
         header = ttk.Frame(outer)
-        header.pack(side="top", fill="x", pady=(0, 16))
+        header.pack(side="top", fill="x", pady=(0, SP_L))
 
         self._logo = self._load_logo()
         if self._logo is not None:
@@ -405,13 +426,16 @@ class App:
         ttk.Label(titles, text="Every voice, every language",
                   style="Sub.TLabel").pack(anchor="w")
 
-        self.theme_btn = ttk.Button(header, width=3, command=self._toggle_theme)
+        self.theme_btn = ttk.Button(header, width=3, style="Ghost.TButton",
+                                    command=self._toggle_theme)
         self.theme_btn.pack(side="right", anchor="n")
         self._sync_theme_button()
 
         # Footer (fixed, bottom) — always visible -----------------------
         footer = ttk.Frame(outer)
-        footer.pack(side="bottom", fill="x", pady=(10, 0))
+        footer.pack(side="bottom", fill="x", pady=(SP_M, 0))
+        ttk.Separator(footer, orient="horizontal").pack(
+            side="top", fill="x", pady=(0, SP_M))
 
         prog_row = ttk.Frame(footer)
         prog_row.pack(side="top", fill="x", pady=(0, 2))
@@ -430,12 +454,14 @@ class App:
         self.gen_btn.pack(side="left")
         self.play_btn = ttk.Button(btns, text="▶ Play", command=self._play,
                                    state="disabled")
-        self.play_btn.pack(side="left", padx=8)
-        self.stop_btn = ttk.Button(btns, text="■ Stop", command=self._stop)
+        self.play_btn.pack(side="left", padx=SP_M)
+        self.stop_btn = ttk.Button(btns, text="■ Stop", style="Ghost.TButton",
+                                   command=self._stop)
         self.stop_btn.pack(side="left")
         self.folder_btn = ttk.Button(btns, text="Open folder",
+                                     style="Ghost.TButton",
                                      command=self._open_folder, state="disabled")
-        self.folder_btn.pack(side="left", padx=8)
+        self.folder_btn.pack(side="left", padx=SP_S)
 
         # Scrollable content area (middle) ------------------------------
         container = ttk.Frame(outer)
