@@ -16,9 +16,10 @@ hiddenimports = ["winsound"]  # imported in a try/except, so pin it explicitly
 # imageio-ffmpeg carries the ~84 MB ffmpeg binary we splice audio with, and
 # pyarabic ships the data files it spells numbers out from.
 #
-# mishkal is deliberately absent: it would add ~100 MB for diacritization
-# that is only sometimes correct. Source users can pip install it and the
-# "Add diacritics" button lights up on its own.
+# mishkal and pyttsx3 are deliberately absent. mishkal would add ~100 MB for
+# diacritization that is only sometimes correct; pyttsx3's offline voices are
+# a poor substitute and a stock Windows install has no Arabic one anyway.
+# Both are optional: pip install either and its control lights up on its own.
 for package in ("edge_tts", "imageio_ffmpeg", "certifi", "pyarabic"):
     pkg_datas, pkg_binaries, pkg_hidden = collect_all(package)
     datas += pkg_datas

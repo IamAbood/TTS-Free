@@ -16,6 +16,8 @@ Microsoft Edge's free voices — no API key, no account, no cost.
 - **Audio polish** — loudness normalization, silence trimming, fade in/out
 - Segments render in parallel, and a long job can be cancelled mid-run
 - A Recent files list to replay, reveal, or restore the settings of any render
+- A full command-line tool sharing the same engine
+- Works on Windows, macOS and Linux from source
 - Your voice, sliders and output folder are remembered between launches
 - Live progress bar, and play/stop for the result
 - Dark interface, including the Windows title bar
@@ -26,7 +28,7 @@ Microsoft Edge's free voices — no API key, no account, no cost.
 
 | | |
 |---|---|
-| **Operating system** | 64-bit Windows 10 or 11 |
+| **Operating system** | 64-bit Windows 10 or 11 for the `.exe`; the source runs on macOS and Linux too |
 | **Install needed** | None — the `.exe` is fully self-contained |
 | **Internet** | **Required.** The voices are generated on Microsoft's servers, so the app will not work offline |
 | **Disk space** | ~50 MB |
@@ -226,7 +228,9 @@ and you get a summary of what did not work.
 | **"Could not convert the audio"** | The bundled ffmpeg failed. The dialog shows its actual complaint — usually a full disk or a locked output file. |
 | **Saved somewhere unexpected** | If the app sits in a protected folder, it saves to your Documents folder instead. The green status line always shows the full path it used. |
 | **Cannot save / permission denied** | Use **Browse...** to pick a folder you own, such as Documents or Desktop. |
-| **Play does nothing** | Playback is Windows-only. Check your volume — the audio file itself is still saved correctly. Non-WAV formats open in your default player. |
+| **Play does nothing** | Check your volume. On Linux, playback needs one of `paplay`, `aplay` or `ffplay` installed. Non-WAV formats open in your default player. |
+| **A render failed once then worked** | Expected — transient network failures are retried automatically up to three times. |
+| **"Could not reach the voice service"** | The network, not ffmpeg. Check your connection; the app already retried three times. |
 | **No `.srt` was written** | Subtitles need the **Also write subtitles** box ticked before you generate. |
 | **Subtitles drift out of sync** | Timings come from the voice itself and account for your pause markers. If they still look wrong, please open an issue with the text that caused it. |
 | **Settings were not remembered** | They save when you close the window normally. Force-quitting skips the save. |
@@ -253,14 +257,39 @@ pip install -r requirements.txt
 python tts_gui.py
 ```
 
-There is also a minimal command-line version with no window:
+### Using the command line
+
+`tts.py` has everything the app does, without the window:
 
 ```
-python tts.py
+python tts.py "مرحبا بك"
+python tts.py "مرحبا [pause] أهلا" -o hello.mp3 --format mp3 --srt
+python tts.py -f script.txt --numbers --normalize --trim --fade 0.3
+python tts.py --batch lines.txt --out-dir clips/ --format mp3
+python tts.py --list-voices saudi
+echo "أهلا وسهلا" | python tts.py -o piped.wav
 ```
 
-> `tts.py` is deliberately bare — it predates most of the features above and
-> only does voice selection plus a `.wav` file.
+`python tts.py --help` lists every option.
+
+### Optional: offline mode
+
+To keep working without an internet connection:
+
+```
+pip install pyttsx3
+```
+
+This uses the voices Windows itself has installed rather than the neural ones.
+It sounds noticeably more robotic, and **produces no subtitles** — the system
+speech API gives no word timings.
+
+> **Arabic offline needs the Windows Arabic language pack.** A stock Windows
+> install has only English voices, so there is nothing that can pronounce
+> Arabic. The app checks and tells you rather than rendering Arabic in an
+> English voice. Add it under Settings → Time & language → Language.
+
+Offline mode is never selected for you — you have to tick it.
 
 ### Optional: Arabic diacritics
 
@@ -332,11 +361,16 @@ being installed on the machine.
 
 | File | Purpose |
 |---|---|
-| [tts_gui.py](tts_gui.py) | The app — GUI, audio generation, theming |
-| [tts.py](tts.py) | Minimal command-line version |
+| [tts_core.py](tts_core.py) | The engine — synthesis, Arabic text, subtitles, encoding |
+| [tts_gui.py](tts_gui.py) | The desktop app — window, theming, interaction |
+| [tts.py](tts.py) | Command-line tool, same engine |
 | [tts_gui.spec](tts_gui.spec) | PyInstaller build recipe |
 | [build.bat](build.bat) | One-command build |
 | [assets/make_icon.py](assets/make_icon.py) | Draws `assets/icon.ico` (build-time only) |
+| [assets/make_version.py](assets/make_version.py) | Stamps the Windows version resource (build-time only) |
+| [.github/workflows/build.yml](.github/workflows/build.yml) | CI: tests, and builds the `.exe` on a tag |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in each release |
+| [LICENSE](LICENSE) | MIT |
 | [requirements.txt](requirements.txt) | Runtime dependencies |
 | [requirements-dev.txt](requirements-dev.txt) | Test dependencies |
 | [tests/](tests/) | Test suite (`python -m pytest tests/ -q`) |

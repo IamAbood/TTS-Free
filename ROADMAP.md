@@ -308,15 +308,36 @@ document in the README that the CLI is intentionally minimal.
   untrimmed audio. Trimming now runs as two measured passes so the head shift is
   known and subtracted from every cue.
 
-## Phase 3 — v2.0
+## Phase 3 — v2.0  ✅ complete
 
-- [ ] **P3-1** Expand test suite; network-mocked `generate_wav` ordering test
-- [ ] **P3-2** Cross-platform playback (`afplay` / `aplay` / `simpleaudio`)
-- [ ] **P3-3** Retry with exponential backoff; distinguish network vs ffmpeg errors
-- [ ] **P3-4** Long-text chunking on sentence boundaries above ~1000 chars
-- [ ] **P3-5** Offline SAPI5 fallback, clearly labeled in the UI
-- [ ] **P3-6** Extract shared `tts_core.py`; reconcile `tts.py` with the GUI
-- [ ] **P3-7a** Single `__version__`, surfaced in title bar and `version_info.txt`
-- [ ] **P3-7b** Add `LICENSE` and `CHANGELOG.md`
-- [ ] **P3-7c** GitHub Actions: build `.exe` on tag, attach to release with SHA-256
-- [ ] **P3-7d** *(optional)* Code signing to clear the SmartScreen warning
+- [x] **P3-1** Expand test suite; network-mocked `generate_wav` ordering test
+- [x] **P3-2** Cross-platform playback (`afplay` / `aplay` / `simpleaudio`)
+- [x] **P3-3** Retry with exponential backoff; distinguish network vs ffmpeg errors
+- [x] **P3-4** Long-text chunking on sentence boundaries above ~1000 chars
+- [x] **P3-5** Offline SAPI5 fallback, clearly labeled in the UI
+- [x] **P3-6** Extract shared `tts_core.py`; reconcile `tts.py` with the GUI
+- [x] **P3-7a** Single `__version__`, surfaced in title bar and `version_info.txt`
+- [x] **P3-7b** Add `LICENSE` and `CHANGELOG.md`
+- [x] **P3-7c** GitHub Actions: build `.exe` on tag, attach to release with SHA-256
+- [ ] **P3-7d** *(optional, not done)* Code signing to clear the SmartScreen
+  warning — needs a paid certificate, so it is the owner's call
+
+**Notes from the build:**
+
+- **3.6 restructure**: `tts_core.py` (867 lines) now holds everything that makes
+  audio; `tts_gui.py` keeps the window and theming. `tts.py` was rewritten from a
+  minimal demo into a full CLI on the same core — every render option plus
+  `--batch`, `--list-voices` and piped stdin.
+- **3.5 offline mode ships optional and never automatic.** pyttsx3 works, but a
+  stock Windows install has only English SAPI voices — this machine reports just
+  David and Zira. Rendering Arabic with an English voice would be worse than
+  failing, so `offline_voice_for()` returns None when nothing matches the script
+  and the app says so. Subtitles are unavailable offline (SAPI gives no word
+  timings).
+- **pyttsx3 hangs on a second `runAndWait()`** on the same engine — reproduced
+  directly. Each segment now gets a fresh engine.
+- **3.7a**: `__version__` in `tts_core.py` is the single source. The Windows
+  version resource is generated from it by `assets/make_version.py` at build time,
+  so it cannot drift.
+- **LICENSE is MIT** as a conventional default — swap it if you want something
+  else, since only the owner can make that call.

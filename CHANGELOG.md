@@ -1,0 +1,114 @@
+# Changelog
+
+All notable changes to Arabic TTS Studio.
+
+This project follows [Semantic Versioning](https://semver.org/).
+
+---
+
+## 2.0.0
+
+The engine moved into `tts_core.py`, shared by the desktop app and a real
+command-line tool. Renders survive a flaky connection, run everywhere, and
+work — with caveats — without any connection at all.
+
+### Added
+
+- **Command line** — `tts.py` is now a full CLI: every render option the app
+  has, plus `--batch`, `--list-voices` and piped input.
+- **Cross-platform playback** — Play and Preview work on macOS and Linux
+  (`afplay` / `paplay` / `aplay` / `ffplay`), not just Windows.
+- **Automatic retries** — transient network failures are retried three times
+  with a widening delay, and network problems are now reported as such
+  instead of sharing one catch-all error message.
+- **Long-text chunking** — text over 1000 characters is split on sentence
+  boundaries automatically, so one huge request cannot stall or fail.
+- **Offline mode** *(optional, `pip install pyttsx3`)* — falls back to the
+  system voices. Never selected automatically, and it warns when the machine
+  has no voice matching the text's script.
+- `__version__` as the single source of truth; the Windows version resource is
+  generated from it at build time.
+- `LICENSE` (MIT) and this changelog.
+- GitHub Actions workflow: tagging `v*` builds the `.exe` and attaches it to a
+  release with a published SHA-256.
+
+### Changed
+
+- `tts.py` was a minimal demo that had drifted from the app; it is now built on
+  the same core and supports everything the app does.
+- Playback of non-WAV formats hands off to the system player instead of
+  silently doing nothing.
+
+### Known limitations
+
+- Offline mode produces no subtitles — SAPI gives no word timings.
+- Offline Arabic needs the Windows Arabic language pack. Without it there is no
+  Arabic system voice, and the app says so rather than mispronouncing the text.
+
+---
+
+## 1.2.0
+
+Arabic-specific features — the ones that justify the name.
+
+### Added
+
+- **Numbers as Arabic words** — `2024` becomes `ألفان و أربع و عشرون`, `15%`
+  becomes `خمس عشرة بالمئة`. **Preview spoken text** shows exactly what the
+  voice will receive.
+- **Separate voice for Latin text** — Arabic runs and embedded English runs go
+  to different voices and are spliced together.
+- **Diacritization** *(optional, `pip install mishkal`)* — adds tashkeel, always
+  behind a before/after review. Not bundled: it adds ~100 MB and its output is
+  only sometimes correct.
+- **Batch mode** — a `.txt` file (one clip per line) or a folder of `.txt`
+  files, rendered in one pass. A failing entry no longer sinks the batch.
+- **Audio polish** — loudness normalization, silence trimming, and fades.
+- **Recent files** — replay, reveal in the file manager, or restore the exact
+  settings a render was made with.
+- Right-to-left alignment when the text is predominantly Arabic.
+
+### Fixed
+
+- Trimming silence no longer slides subtitles out of sync. Trimming runs as two
+  measured passes so the leading shift is known and subtracted from every cue.
+
+---
+
+## 1.1.0
+
+Speed, formats and subtitles.
+
+### Added
+
+- **Parallel synthesis** — segments render concurrently instead of one at a
+  time. Measured 4.1× faster on a 12-segment script.
+- **Subtitles** — optional `.srt` alongside the audio, timed to the words
+  actually spoken and correct across inserted pauses.
+- **MP3 / M4A / OGG** output as well as WAV.
+- **Cancel** — a running render can be stopped without killing the window.
+- **Full voice catalog** — all 300+ Edge voices, searchable, Arabic listed
+  first, with the built-in shortlist as an offline fallback.
+- Settings persist between launches; keyboard shortcuts; Preview speaks the
+  selected text when there is a selection.
+- Test suite.
+
+### Fixed
+
+- The mouse wheel no longer scrolls the page out from under the text box, and
+  the text box has its own scrollbar.
+- Preview no longer collides with a second copy of the app, and playback is
+  stopped before a file it holds open is overwritten.
+- The output path is checked for writability *before* synthesis starts, not
+  after.
+- Overwriting an existing file now asks first.
+- Background threads update the UI through a queue. Previously `after()` was
+  called across threads, which registered callbacks that never reliably ran —
+  the voice catalog silently never applied.
+
+---
+
+## 1.0.0
+
+First release: voice picker, speed/volume/pitch, pause markers, WAV export,
+dark theme, and a self-contained Windows `.exe`.

@@ -1,0 +1,103 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      # The suite mocks the network and never shells out to ffmpeg, so it
+      # runs anywhere without credentials.
+      - name: Run tests
+        run: python -m pytest tests/ -q
+
+  build:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pillow
+
+      - name: Draw the icon
+        run: python assets/make_icon.py
+
+      - name: Stamp the version resource
+        run: python assets/make_version.py
+
+      - name: Package
+        run: python -m PyInstaller --noconfirm tts_gui.spec
+
+      # Published so anyone can verify the download they were handed matches
+      # the one this workflow actually produced.
+      - name: Checksum
+        shell: pwsh
+        run: |
+          $exe = "dist/Arabic TTS Studio.exe"
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  Arabic TTS Studio.exe" | Out-File -Encoding utf8 dist/SHA256SUMS.txt
+          Write-Host "SHA-256: $hash"
+          "### SHA-256`n`n``````$hash```````n" | Out-File -Encoding utf8 -Append $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arabic-tts-studio
+          path: |
+            dist/Arabic TTS Studio.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Arabic TTS Studio.exe
+            dist/SHA256SUMS.txt
+          body: |
+            Download `Arabic TTS Studio.exe` below and run it — no install needed.
+
+            Windows will show "Windows protected your PC" the first time because
+            the app is not code-signed. Click **More info → Run anyway**.
+
+            Verify your download against `SHA256SUMS.txt`:
+
+            ```powershell
+            Get-FileHash "Arabic TTS Studio.exe" -Algorithm SHA256
+            ```
+
+            See CHANGELOG.md for what changed.
+          generate_release_notes: true

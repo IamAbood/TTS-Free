@@ -1,20 +1,23 @@
 # -*- coding: utf-8 -*-
-"""Tests for the pure audio-core helpers in tts_gui.
+"""Tests for the pure audio-core helpers in tts_core.
 
 These cover the logic most likely to break silently: text/pause parsing, the
 edge-tts parameter formatting, subtitle cue grouping and timing, and WAV
 stitching. Nothing here touches the network or ffmpeg.
 """
 
+import asyncio
 import os
 import sys
+import tempfile
+import threading
 import wave
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import tts_gui as core  # noqa: E402
+import tts_core as core  # noqa: E402
 
 
 DEFAULT_PAUSES = {"[short-pause]": 0.3, "[pause]": 0.5, "[long-pause]": 1.2}
@@ -679,3 +682,301 @@ class TestTrimIsNotDoubleApplied:
                                    fade=0.5, duration=10)
         assert "silenceremove" not in chain
         assert "loudnorm" in chain and "afade" in chain
+
+
+# ---------------------------------------------------------------------------
+# Long-text chunking
+# ---------------------------------------------------------------------------
+class TestChunkText:
+    def test_short_text_is_one_chunk(self):
+        assert core.chunk_text("hello there") == ["hello there"]
+
+    def test_empty_text_is_no_chunks(self):
+        assert core.chunk_text("   ") == []
+
+    def test_long_text_is_split(self):
+        text = ("هذا اختبار طويل جدا. " * 120).strip()
+        chunks = core.chunk_text(text)
+        assert len(chunks) > 1
+        assert all(len(c) <= core.MAX_SEGMENT_CHARS for c in chunks)
+
+    def test_sentences_are_kept_whole(self):
+        text = ("This is a sentence. " * 100).strip()
+        for chunk in core.chunk_text(text):
+            assert chunk.rstrip().endswith(".")
+
+    def test_arabic_full_stop_is_a_boundary(self):
+        text = ("مرحبا بك في الاستوديو؟ " * 90).strip()
+        chunks = core.chunk_text(text)
+        assert len(chunks) > 1
+        assert all(len(c) <= core.MAX_SEGMENT_CHARS for c in chunks)
+
+    def test_nothing_is_lost(self):
+        text = ("Sentence number one. " * 90).strip()
+        joined = " ".join(core.chunk_text(text))
+        assert joined.replace(" ", "") == text.replace(" ", "")
+
+    def test_text_with_no_punctuation_still_splits(self):
+        text = "word " * 500
+        chunks = core.chunk_text(text)
+        assert all(len(c) <= core.MAX_SEGMENT_CHARS for c in chunks)
+
+    def test_a_single_unbreakable_run_is_hard_split(self):
+        text = "x" * 2500
+        chunks = core.chunk_text(text)
+        assert all(len(c) <= core.MAX_SEGMENT_CHARS for c in chunks)
+        assert "".join(chunks) == text
+
+    def test_custom_limit(self):
+        chunks = core.chunk_text("One. Two. Three. Four.", limit=10)
+        assert all(len(c) <= 10 for c in chunks)
+
+    def test_plan_segments_chunks_long_input(self):
+        text = ("جملة قصيرة. " * 200).strip()
+        plan = core.plan_segments(text, DEFAULT_PAUSES, "V")
+        assert len(plan) > 1
+        assert all(len(item[1]) <= core.MAX_SEGMENT_CHARS for item in plan)
+
+
+# ---------------------------------------------------------------------------
+# Retry / error classification
+# ---------------------------------------------------------------------------
+class TestRetryClassification:
+    @pytest.mark.parametrize("exc", [
+        ConnectionError("dropped"),
+        TimeoutError("slow"),
+        OSError("socket"),
+    ])
+    def test_transient_errors_are_retryable(self, exc):
+        assert core._is_retryable(exc)
+
+    def test_cancellation_is_never_retried(self):
+        assert not core._is_retryable(core.Cancelled())
+
+    def test_bad_input_is_never_retried(self):
+        assert not core._is_retryable(ValueError("no text"))
+
+    def test_edge_tts_errors_are_matched_by_name(self):
+        for name in ("NoAudioReceived", "UnexpectedResponse", "WebSocketError"):
+            exc = type(name, (Exception,), {})()
+            assert core._is_retryable(exc), name
+
+    def test_unrelated_errors_are_not_retried(self):
+        assert not core._is_retryable(KeyError("nope"))
+
+
+class TestRetryBehaviour:
+    """The retry loop is driven directly, with no network involved."""
+
+    def _job(self, tmp_path):
+        return {"text": "hi", "voice": "v",
+                "mp3": str(tmp_path / "a.mp3"), "wav": str(tmp_path / "a.wav")}
+
+    def test_succeeds_without_retrying(self, tmp_path, monkeypatch):
+        calls = []
+
+        async def fake(job, *a, **k):
+            calls.append(1)
+            return [{"offset": 0, "duration": 1, "text": "hi"}]
+
+        monkeypatch.setattr(core, "_stream_segment", fake)
+        done = []
+        result = asyncio.run(core._synth_one(
+            self._job(tmp_path), "+0%", "+0%", "+0Hz", None,
+            lambda: done.append(1), True))
+        assert len(calls) == 1 and len(done) == 1 and len(result) == 1
+
+    def test_retries_then_succeeds(self, tmp_path, monkeypatch):
+        calls = []
+
+        async def flaky(job, *a, **k):
+            calls.append(1)
+            if len(calls) < 3:
+                raise ConnectionError("dropped")
+            return []
+
+        monkeypatch.setattr(core, "_stream_segment", flaky)
+        monkeypatch.setattr(core, "RETRY_BASE_DELAY", 0)
+        asyncio.run(core._synth_one(self._job(tmp_path), "+0%", "+0%", "+0Hz",
+                                    None, lambda: None, False))
+        assert len(calls) == 3
+
+    def test_gives_up_as_a_network_error(self, tmp_path, monkeypatch):
+        async def always_fails(job, *a, **k):
+            raise ConnectionError("dropped")
+
+        monkeypatch.setattr(core, "_stream_segment", always_fails)
+        monkeypatch.setattr(core, "RETRY_BASE_DELAY", 0)
+        with pytest.raises(core.NetworkError):
+            asyncio.run(core._synth_one(self._job(tmp_path), "+0%", "+0%",
+                                        "+0Hz", None, lambda: None, False))
+
+    def test_non_retryable_fails_immediately(self, tmp_path, monkeypatch):
+        calls = []
+
+        async def bad(job, *a, **k):
+            calls.append(1)
+            raise KeyError("nope")
+
+        monkeypatch.setattr(core, "_stream_segment", bad)
+        with pytest.raises(core.NetworkError):
+            asyncio.run(core._synth_one(self._job(tmp_path), "+0%", "+0%",
+                                        "+0Hz", None, lambda: None, False))
+        assert len(calls) == 1
+
+    def test_cancellation_propagates_uncaught(self, tmp_path, monkeypatch):
+        async def cancelled(job, *a, **k):
+            raise core.Cancelled()
+
+        monkeypatch.setattr(core, "_stream_segment", cancelled)
+        with pytest.raises(core.Cancelled):
+            asyncio.run(core._synth_one(self._job(tmp_path), "+0%", "+0%",
+                                        "+0Hz", None, lambda: None, False))
+
+
+# ---------------------------------------------------------------------------
+# generate_wav end to end, with the network faked out
+# ---------------------------------------------------------------------------
+class FakeSynth:
+    """Stands in for edge-tts: writes a marker file per segment.
+
+    Segments deliberately finish out of order, which is what the real
+    parallel path does — the point is that the result still assembles in
+    the order the text was written.
+    """
+
+    def __init__(self, monkeypatch, seconds=0.5):
+        self.seen = []
+        self.seconds = seconds
+        monkeypatch.setattr(core, "_stream_segment", self._stream)
+        monkeypatch.setattr(core, "_mp3_to_wav", self._decode)
+
+    async def _stream(self, job, rate, volume, pitch, cancel, want_boundaries):
+        # Later segments answer first, to scramble completion order.
+        await asyncio.sleep(0.01 * (5 - len(self.seen) % 5))
+        self.seen.append(job["text"])
+        with open(job["mp3"], "wb") as f:
+            f.write(job["text"].encode("utf-8"))
+        if not want_boundaries:
+            return []
+        ticks = core.TICKS_PER_SECOND
+        return [{"offset": 0, "duration": int(ticks * self.seconds),
+                 "text": job["text"]}]
+
+    def _decode(self, mp3_path, wav_path):
+        text = open(mp3_path, "rb").read().decode("utf-8")
+        with wave.open(wav_path, "wb") as w:
+            w.setnchannels(core.CHANNELS)
+            w.setsampwidth(core.SAMPWIDTH)
+            w.setframerate(core.FRAMERATE)
+            w.writeframes(b"\x01\x00" * int(self.seconds * core.FRAMERATE))
+        self.decoded = text
+
+
+@pytest.fixture
+def fake_synth(monkeypatch):
+    return FakeSynth(monkeypatch)
+
+
+class TestGenerateWavOrdering:
+    def test_segments_assemble_in_text_order(self, tmp_path, fake_synth):
+        out = str(tmp_path / "o.wav")
+        core.generate_wav("one [pause] two [pause] three", "V", 0, 0, 0,
+                          DEFAULT_PAUSES, out)
+        # Three 0.5s segments plus two 0.5s pauses.
+        assert core.wav_duration(out) == pytest.approx(2.5, abs=0.05)
+
+    def test_every_segment_is_synthesized(self, tmp_path, fake_synth):
+        out = str(tmp_path / "o.wav")
+        core.generate_wav("one [pause] two [pause] three", "V", 0, 0, 0,
+                          DEFAULT_PAUSES, out)
+        assert sorted(fake_synth.seen) == ["one", "three", "two"]
+
+    def test_subtitles_follow_the_written_order(self, tmp_path, fake_synth):
+        out = str(tmp_path / "o.wav")
+        result = core.generate_wav("one [pause] two [pause] three", "V", 0, 0, 0,
+                                   DEFAULT_PAUSES, out, subtitles=True)
+        body = open(result["subtitles"], encoding="utf-8").read()
+        assert body.index("one") < body.index("two") < body.index("three")
+
+    def test_pause_length_shows_up_in_cue_timings(self, tmp_path, fake_synth):
+        out = str(tmp_path / "o.wav")
+        result = core.generate_wav("one [long-pause] two", "V", 0, 0, 0,
+                                   DEFAULT_PAUSES, out, subtitles=True)
+        body = open(result["subtitles"], encoding="utf-8").read()
+        # First segment is 0.5s, then a 1.2s pause: cue two starts at 1.7s.
+        assert "00:00:01,700" in body
+
+    def test_progress_reaches_one(self, tmp_path, fake_synth):
+        seen = []
+        core.generate_wav("a [pause] b", "V", 0, 0, 0, DEFAULT_PAUSES,
+                          str(tmp_path / "o.wav"),
+                          progress=lambda f, m: seen.append(f))
+        assert seen[-1] == 1.0
+        assert seen == sorted(seen), "progress must never go backwards"
+
+    def test_empty_text_raises_before_any_work(self, tmp_path, fake_synth):
+        with pytest.raises(ValueError):
+            core.generate_wav("   ", "V", 0, 0, 0, DEFAULT_PAUSES,
+                              str(tmp_path / "o.wav"))
+        assert fake_synth.seen == []
+
+    def test_secondary_voice_routes_each_run(self, tmp_path, monkeypatch):
+        fake = FakeSynth(monkeypatch)
+        voices = []
+        original = fake._stream
+
+        async def spy(job, *a, **k):
+            voices.append((job["text"], job["voice"]))
+            return await original(job, *a, **k)
+
+        monkeypatch.setattr(core, "_stream_segment", spy)
+        core.generate_wav("مرحبا hello", "AR", 0, 0, 0, DEFAULT_PAUSES,
+                          str(tmp_path / "o.wav"), secondary_voice="EN")
+        assert dict(voices) == {"مرحبا": "AR", "hello": "EN"}
+
+    def test_temp_directory_is_cleaned_up(self, tmp_path, fake_synth):
+        before = set(os.listdir(tempfile.gettempdir()))
+        core.generate_wav("a [pause] b", "V", 0, 0, 0, DEFAULT_PAUSES,
+                          str(tmp_path / "o.wav"))
+        after = set(os.listdir(tempfile.gettempdir()))
+        assert not [d for d in after - before if d.startswith("tts_studio_")]
+
+    def test_cancel_stops_and_cleans_up(self, tmp_path, monkeypatch):
+        FakeSynth(monkeypatch)
+        cancel = threading.Event()
+        cancel.set()
+        with pytest.raises(core.Cancelled):
+            core.generate_wav("a [pause] b", "V", 0, 0, 0, DEFAULT_PAUSES,
+                              str(tmp_path / "o.wav"), cancel=cancel)
+        leftover = [d for d in os.listdir(tempfile.gettempdir())
+                    if d.startswith("tts_studio_")]
+        assert leftover == []
+
+
+class TestRenderOptionContract:
+    """The GUI/CLI pass render options as **kwargs, so the names must line up.
+
+    A stray key here fails only at render time, after the user has clicked
+    Generate, so it is worth pinning down.
+    """
+
+    OPTION_KEYS = {"fmt", "subtitles", "secondary_voice", "numbers",
+                   "normalize", "trim_silence", "fade"}
+
+    def test_generate_wav_accepts_every_render_option(self):
+        import inspect
+        accepted = set(inspect.signature(core.generate_wav).parameters)
+        assert self.OPTION_KEYS <= accepted
+
+    def test_offline_does_not_leak_into_render_options(self):
+        import inspect
+        accepted = set(inspect.signature(core.generate_wav).parameters)
+        # Offline is a routing decision, not something generate_wav takes.
+        assert "offline" not in accepted
+
+    def test_generate_offline_accepts_what_the_caller_passes(self):
+        import inspect
+        accepted = set(inspect.signature(core.generate_offline).parameters)
+        assert {"pause_durations", "voice_id", "rate_pct", "volume_pct",
+                "fmt", "progress"} <= accepted
