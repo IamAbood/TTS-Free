@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Audio core for Arabic TTS Studio.
+Audio core for Polyvox.
 
 Everything that turns text into an audio file, with no user interface
 attached: voice catalog, Arabic text processing, subtitle timing, synthesis,
@@ -28,7 +28,7 @@ import imageio_ffmpeg
 # ---------------------------------------------------------------------------
 # Packaged-app support (running from the built .exe instead of the sources)
 # ---------------------------------------------------------------------------
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 FROZEN = getattr(sys, "frozen", False)
 
@@ -98,8 +98,22 @@ _use_bundled_ffmpeg()
 # ---------------------------------------------------------------------------
 # Settings persistence
 # ---------------------------------------------------------------------------
+def _settings_dir():
+    if sys.platform == "win32":
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+        return os.path.join(base, "Polyvox")
+    base = (os.environ.get("XDG_CONFIG_HOME")
+            or os.path.join(os.path.expanduser("~"), ".config"))
+    return os.path.join(base, "polyvox")
+
+
 def _settings_path():
     """Per-user settings file, in the platform's usual spot."""
+    return os.path.join(_settings_dir(), "settings.json")
+
+
+def _legacy_settings_path():
+    """Where settings lived before the app was renamed to Polyvox."""
     if sys.platform == "win32":
         base = os.environ.get("APPDATA") or os.path.expanduser("~")
         return os.path.join(base, "ArabicTTSStudio", "settings.json")
@@ -108,18 +122,27 @@ def _settings_path():
     return os.path.join(base, "arabic-tts-studio", "settings.json")
 
 
+def _read_settings_file(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
 def load_settings():
     """Saved settings, or {} if there are none / the file is unusable.
 
     A corrupt settings file must never stop the app from opening, so every
-    failure here quietly means "use the defaults".
+    failure here quietly means "use the defaults". Settings saved under the
+    old name are picked up once, so the rename does not reset anyone.
     """
-    try:
-        with open(_settings_path(), "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    data = _read_settings_file(_settings_path())
+    if data is not None:
+        return data
+    legacy = _read_settings_file(_legacy_settings_path())
+    return legacy if legacy is not None else {}
 
 
 def save_settings(data):
@@ -157,6 +180,37 @@ DEFAULT_SECONDARY_VOICE = "en-US-AriaNeural"
 
 PREVIEW_SAMPLE = "مرحبا، هذا اختبار للصوت."
 
+# Auditioning a Spanish voice by making it read Arabic tells you nothing, so
+# the preview line follows the voice's own language where we have one.
+PREVIEW_SAMPLES = {
+    "ar": "مرحبا، هذا اختبار للصوت.",
+    "en": "Hello, this is a test of this voice.",
+    "es": "Hola, esta es una prueba de esta voz.",
+    "fr": "Bonjour, ceci est un test de cette voix.",
+    "de": "Hallo, dies ist ein Test dieser Stimme.",
+    "it": "Ciao, questa è una prova di questa voce.",
+    "pt": "Olá, este é um teste desta voz.",
+    "ru": "Здравствуйте, это проверка голоса.",
+    "tr": "Merhaba, bu ses için bir testtir.",
+    "hi": "नमस्ते, यह इस आवाज़ का परीक्षण है।",
+    "ur": "ہیلو، یہ اس آواز کا ایک ٹیسٹ ہے۔",
+    "fa": "سلام، این یک آزمایش برای این صدا است.",
+    "zh": "你好，这是这个声音的测试。",
+    "ja": "こんにちは、これはこの声のテストです。",
+    "ko": "안녕하세요, 이 목소리의 테스트입니다.",
+    "he": "שלום, זוהי בדיקה של הקול הזה.",
+    "id": "Halo, ini adalah tes untuk suara ini.",
+    "nl": "Hallo, dit is een test van deze stem.",
+    "pl": "Cześć, to jest test tego głosu.",
+    "sv": "Hej, det här är ett test av den här rösten.",
+}
+
+
+def preview_sample_for(voice_id):
+    """A short line in the voice's own language, English where unknown."""
+    language = (voice_id or "").split("-")[0].lower()
+    return PREVIEW_SAMPLES.get(language, PREVIEW_SAMPLES["en"])
+
 # Default pause marker lengths, shared by the app and the command line.
 DEFAULT_PAUSES = {"[short-pause]": 0.3, "[pause]": 0.5, "[long-pause]": 1.2}
 
@@ -183,8 +237,8 @@ def voice_label(voice):
 def _voice_sort_key(voice):
     """Arabic first, then English, then everything else alphabetically.
 
-    This is an Arabic-first tool, so the voices most users want should not be
-    buried a few hundred entries down the list.
+    With 300+ voices, the two the project was built around should not be
+    buried hundreds of entries down. Everything else is one filter away.
     """
     locale = voice.get("Locale", "")
     if locale.startswith("ar"):

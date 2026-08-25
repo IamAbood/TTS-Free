@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Arabic-friendly Text-to-Speech Studio — the desktop app.
+Polyvox — the desktop app.
 
 The window, theming and all user interaction. Everything that actually makes
 audio lives in tts_core.py, which the command-line tts.py shares.
@@ -30,7 +30,7 @@ from tts_core import (
     DEFAULT_SECONDARY_VOICE,
     FORMATS,
     HISTORY_LIMIT,
-    PREVIEW_SAMPLE,
+    preview_sample_for,
     VOICES,
     __version__,
     _bundle_dir,
@@ -62,34 +62,81 @@ from tts_core import (
 # ---------------------------------------------------------------------------
 # Palette
 # ---------------------------------------------------------------------------
-# Dark palette (slate + blue). Surfaces get lighter as they come forward:
-# page -> card -> button, with inputs recessed back down to the page tone.
-BG = "#0f172a"          # window / page background
-CARD = "#1e293b"        # grouped panels
-FIELD = "#0f172a"       # text boxes, dropdowns, troughs — reads as recessed
-BTN = "#334155"         # plain buttons
-BTN_HOVER = "#475569"
-BORDER = "#334155"
+# Two themes sharing one set of token names. Surfaces get lighter as they come
+# forward in dark, and darker as they come forward in light: page -> card ->
+# button, with inputs recessed back toward the page tone either way.
+#
+# The accent is the indigo from the app mark, so the icon and the interface
+# read as the same product.
+THEMES = {
+    "dark": {
+        "BG": "#0b1220",        # window / page background
+        "CARD": "#161f33",      # grouped panels
+        "FIELD": "#0b1220",     # inputs — reads as recessed
+        "BTN": "#293650",
+        "BTN_HOVER": "#374766",
+        "BORDER": "#273348",
+        "TEXT": "#e6ebf4",      # body text
+        "TEXT_MUTED": "#95a3bb",
+        "TEXT_DIM": "#5d6b85",  # disabled
+        # A touch deeper than the mark's indigo-500: white sits on this for
+        # the primary button, and indigo-500 misses WCAG AA against white by
+        # a hair (4.47:1). This clears it at 5.6:1 and still reads as vivid
+        # against the page.
+        "ACCENT": "#5850ec",
+        "ACCENT_DARK": "#4338ca",
+        "ACCENT_LIGHT": "#818cf8",
+        "SELECT": "#3730a3",
+        "SELECT_FG": "#ffffff",
+        "OK": "#34d399",        # status colours, lightened to stay legible
+        "WARN": "#fbbf24",
+        "ERR": "#f87171",
+        "ON_ACCENT": "#ffffff",
+        "ON_WARN": "#1f2937",
+    },
+    "light": {
+        "BG": "#f4f6fb",
+        "CARD": "#ffffff",
+        "FIELD": "#eef1f8",
+        "BTN": "#e2e8f2",
+        "BTN_HOVER": "#cfd8e8",
+        "BORDER": "#d3dae8",
+        "TEXT": "#111827",
+        "TEXT_MUTED": "#586179",
+        "TEXT_DIM": "#9aa4b8",
+        "ACCENT": "#4f46e5",    # indigo-600: darker, for contrast on white
+        "ACCENT_DARK": "#4338ca",
+        "ACCENT_LIGHT": "#6366f1",
+        "SELECT": "#c7d2fe",
+        "SELECT_FG": "#1e1b4b",
+        "OK": "#047857",        # status colours darkened to stay legible
+        "WARN": "#b45309",
+        "ERR": "#b91c1c",
+        "ON_ACCENT": "#ffffff",
+        "ON_WARN": "#ffffff",
+    },
+}
 
-TEXT = "#e2e8f0"        # body text
-TEXT_MUTED = "#94a3b8"
-TEXT_DIM = "#64748b"    # disabled
+DEFAULT_THEME = "dark"
 
-ACCENT = "#3b82f6"      # brightened from the light theme's #2563eb, which
-ACCENT_DARK = "#2563eb"  # goes muddy against a dark background
-ACCENT_LIGHT = "#60a5fa"
-SELECT = "#1d4ed8"
-
-OK = "#34d399"          # status colors, lightened to stay legible on dark
-WARN = "#fbbf24"
-ERR = "#f87171"
+# The token names are used as plain globals all through the GUI, so switching
+# theme rebinds them in one place rather than threading a palette object
+# through every widget call. Widgets created with a colour baked in are
+# re-coloured explicitly by App._restyle_widgets.
+def use_theme(name):
+    """Point the palette globals at one of THEMES."""
+    globals().update(THEMES[name])
+    return name
 
 
-def _apply_dark_titlebar(root):
-    """Ask Windows to draw the title bar dark, so it matches the app.
+use_theme(DEFAULT_THEME)
+
+
+def _apply_titlebar(root, dark):
+    """Ask Windows to draw the title bar to match the theme.
 
     Windows 10 1809+ / 11. Older builds used a different attribute id, and
-    anything that does not understand either just keeps the light bar.
+    anything that understands neither just keeps the default bar.
     """
     if sys.platform != "win32":
         return
@@ -98,7 +145,7 @@ def _apply_dark_titlebar(root):
 
         root.update_idletasks()  # the native window has to exist first
         hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
-        enabled = ctypes.c_int(1)
+        enabled = ctypes.c_int(1 if dark else 0)
         for attribute in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE, then legacy
             if ctypes.windll.dwmapi.DwmSetWindowAttribute(
                     hwnd, attribute, ctypes.byref(enabled),
@@ -163,13 +210,21 @@ class App:
         self._busy = False
         self._ui_queue = queue.Queue()
         self._pumping = True
+        self._pump_after = None
 
-        root.title(f"Arabic TTS Studio {__version__}")
-        root.geometry("660x780")
-        root.minsize(560, 560)
+        # Theme is chosen before any widget exists, so nothing is built with
+        # the wrong colours baked in.
+        self.theme = self.settings.get("theme")
+        if self.theme not in THEMES:
+            self.theme = DEFAULT_THEME
+        use_theme(self.theme)
+
+        root.title(f"Polyvox {__version__}")
+        root.geometry("700x820")
+        root.minsize(580, 580)
         root.configure(bg=BG)
         _apply_window_icon(root)
-        _apply_dark_titlebar(root)
+        _apply_titlebar(root, self.theme == "dark")
 
         self._init_style()
         self._build()
@@ -237,29 +292,29 @@ class App:
                   darkcolor=[("pressed", ACCENT_DARK), ("active", BTN_HOVER)],
                   foreground=[("disabled", TEXT_DIM)])
 
-        style.configure("Accent.TButton", background=ACCENT, foreground="#ffffff",
+        style.configure("Accent.TButton", background=ACCENT, foreground=ON_ACCENT,
                         bordercolor=ACCENT, lightcolor=ACCENT, darkcolor=ACCENT,
                         focuscolor=ACCENT, relief="flat",
                         font=("Segoe UI Semibold", 11), padding=8)
         style.map("Accent.TButton",
-                  background=[("disabled", "#243b61"), ("pressed", "#1e40af"),
+                  background=[("disabled", BTN), ("pressed", ACCENT_DARK),
                               ("active", ACCENT_DARK)],
-                  lightcolor=[("disabled", "#243b61"), ("pressed", "#1e40af"),
+                  lightcolor=[("disabled", BTN), ("pressed", ACCENT_DARK),
                               ("active", ACCENT_DARK)],
-                  darkcolor=[("disabled", "#243b61"), ("pressed", "#1e40af"),
+                  darkcolor=[("disabled", BTN), ("pressed", ACCENT_DARK),
                              ("active", ACCENT_DARK)],
                   foreground=[("disabled", TEXT_DIM)])
 
         # Cancel reuses the accent button's weight in a warning color, so the
         # primary action keeps the same visual footprint while it is running.
-        style.configure("Cancel.TButton", background=WARN, foreground="#1f2937",
+        style.configure("Cancel.TButton", background=WARN, foreground=ON_WARN,
                         bordercolor=WARN, lightcolor=WARN, darkcolor=WARN,
                         focuscolor=WARN, relief="flat",
                         font=("Segoe UI Semibold", 11), padding=8)
         style.map("Cancel.TButton",
-                  background=[("pressed", "#d97706"), ("active", "#f59e0b")],
-                  lightcolor=[("pressed", "#d97706"), ("active", "#f59e0b")],
-                  darkcolor=[("pressed", "#d97706"), ("active", "#f59e0b")])
+                  background=[("pressed", ACCENT_DARK), ("active", WARN)],
+                  lightcolor=[("pressed", ACCENT_DARK), ("active", WARN)],
+                  darkcolor=[("pressed", ACCENT_DARK), ("active", WARN)])
 
         # Inputs ---------------------------------------------------------
         style.configure("TCombobox", padding=4, fieldbackground=FIELD,
@@ -289,13 +344,15 @@ class App:
 
         # Sliders, progress, scrollbar -----------------------------------
         # clam couples the scale's parts: `background` paints the handle *and*
-        # the trough outline, while bordercolor/lightcolor draw the grip lines
-        # inside the handle. A quiet trough with an accent handle is therefore
-        # not expressible — so take all of them accent, which matches the
-        # progress bar and leaves the handle a clean solid block.
+        # the trough outline, and any bordercolor that differs from the
+        # background surfaces as grip lines across the handle. Taking all four
+        # accent is the only combination that yields a clean solid handle, so
+        # the track keeps a thin accent outline as the price of that. A wider
+        # slider makes the handle read as a grip rather than a stray block.
         style.configure("Horizontal.TScale", troughcolor=FIELD,
                         background=ACCENT, bordercolor=ACCENT,
-                        lightcolor=ACCENT, darkcolor=ACCENT)
+                        lightcolor=ACCENT, darkcolor=ACCENT,
+                        sliderlength=26)
         style.map("Horizontal.TScale",
                   background=[("active", ACCENT_LIGHT)],
                   bordercolor=[("active", ACCENT_LIGHT)],
@@ -303,7 +360,7 @@ class App:
                   darkcolor=[("active", ACCENT_LIGHT)])
         style.configure("Horizontal.TProgressbar", background=ACCENT,
                         troughcolor=FIELD, bordercolor=BORDER,
-                        lightcolor=ACCENT, darkcolor=ACCENT, thickness=10)
+                        lightcolor=ACCENT, darkcolor=ACCENT, thickness=8)
         style.configure("Vertical.TScrollbar", background=BTN, troughcolor=BG,
                         bordercolor=BG, arrowcolor=TEXT_MUTED,
                         lightcolor=BTN, darkcolor=BTN)
@@ -317,7 +374,7 @@ class App:
         self.root.option_add("*TCombobox*Listbox.background", CARD)
         self.root.option_add("*TCombobox*Listbox.foreground", TEXT)
         self.root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
-        self.root.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
+        self.root.option_add("*TCombobox*Listbox.selectForeground", ON_ACCENT)
         self.root.option_add("*TCombobox*Listbox.font", ("Segoe UI", 10))
 
     def _group(self, parent, title):
@@ -335,10 +392,22 @@ class App:
 
         # Header (fixed, top) -------------------------------------------
         header = ttk.Frame(outer)
-        header.pack(side="top", fill="x")
-        ttk.Label(header, text="Arabic TTS Studio", style="Header.TLabel").pack(anchor="w")
-        ttk.Label(header, text="Free neural voices  •  full control  •  audio + subtitles",
-                  style="Sub.TLabel").pack(anchor="w", pady=(0, 12))
+        header.pack(side="top", fill="x", pady=(0, 16))
+
+        self._logo = self._load_logo()
+        if self._logo is not None:
+            ttk.Label(header, image=self._logo, style="TLabel").pack(
+                side="left", padx=(0, 12))
+
+        titles = ttk.Frame(header)
+        titles.pack(side="left", anchor="w")
+        ttk.Label(titles, text="Polyvox", style="Header.TLabel").pack(anchor="w")
+        ttk.Label(titles, text="Every voice, every language",
+                  style="Sub.TLabel").pack(anchor="w")
+
+        self.theme_btn = ttk.Button(header, width=3, command=self._toggle_theme)
+        self.theme_btn.pack(side="right", anchor="n")
+        self._sync_theme_button()
 
         # Footer (fixed, bottom) — always visible -----------------------
         footer = ttk.Frame(outer)
@@ -482,7 +551,7 @@ class App:
         self.text = tk.Text(text_wrap, height=7, wrap="word", font=("Segoe UI", 12),
                             relief="flat", borderwidth=0, undo=True,
                             bg=FIELD, fg=TEXT, insertbackground=ACCENT_LIGHT,
-                            selectbackground=SELECT, selectforeground="#ffffff",
+                            selectbackground=SELECT, selectforeground=SELECT_FG,
                             highlightthickness=1, highlightbackground=BORDER,
                             highlightcolor=ACCENT, padx=10, pady=8)
         text_sb = ttk.Scrollbar(text_wrap, orient="vertical",
@@ -568,7 +637,7 @@ class App:
         self.hist_list = tk.Listbox(
             hist_wrap, height=4, activestyle="none", font=("Segoe UI", 9),
             bg=FIELD, fg=TEXT, selectbackground=ACCENT,
-            selectforeground="#ffffff", highlightthickness=1,
+            selectforeground=ON_ACCENT, highlightthickness=1,
             highlightbackground=BORDER, highlightcolor=ACCENT,
             relief="flat", borderwidth=0)
         hist_sb = ttk.Scrollbar(hist_wrap, orient="vertical",
@@ -647,6 +716,7 @@ class App:
             "pauses": {t: v.get() for t, v in self.pause_vars.items()},
             "format": self.fmt_var.get(),
             "subtitles": bool(self.srt_var.get()),
+            "theme": self.theme,
             "numbers": bool(self.numbers_var.get()),
             "offline": bool(self.offline_var.get()),
             "normalize": bool(self.normalize_var.get()),
@@ -658,7 +728,15 @@ class App:
         }
 
     def _on_close(self):
+        # Cancel the queued tick as well as stopping the loop: a pending
+        # `after` fires on a destroyed interpreter and prints a Tcl error.
         self._pumping = False
+        if self._pump_after is not None:
+            try:
+                self.root.after_cancel(self._pump_after)
+            except tk.TclError:
+                pass
+            self._pump_after = None
         try:
             save_settings(self._collect_settings())
         except tk.TclError:
@@ -670,6 +748,53 @@ class App:
         except OSError:
             pass
         self.root.destroy()
+
+    # --- theming --------------------------------------------------------
+    def _load_logo(self):
+        """The header mark, or None if the asset is missing."""
+        path = os.path.join(_bundle_dir(), "assets", "logo48.png")
+        if not os.path.exists(path):
+            return None
+        try:
+            return tk.PhotoImage(file=path)
+        except tk.TclError:
+            return None  # a Tk without PNG support; the header just loses it
+
+    def _sync_theme_button(self):
+        # The button shows what you would switch *to*, which is the common
+        # convention and avoids people reading it as a state indicator.
+        self.theme_btn.config(text="☀" if self.theme == "dark" else "☾")
+
+    def _toggle_theme(self):
+        self._set_theme("light" if self.theme == "dark" else "dark")
+
+    def _set_theme(self, name):
+        self.theme = use_theme(name)
+        self.root.configure(bg=BG)
+        _apply_titlebar(self.root, name == "dark")
+        self._init_style()          # ttk widgets pick this up on their own
+        self._restyle_widgets()     # plain Tk widgets need telling
+        self._sync_theme_button()
+
+    def _restyle_widgets(self):
+        """Re-colour the widgets that are not ttk.
+
+        tk.Text, tk.Listbox and tk.Canvas take their colours as options at
+        creation, so a theme switch has to set them again by hand.
+        """
+        self._canvas.configure(bg=BG)
+        self.text.configure(
+            bg=FIELD, fg=TEXT, insertbackground=ACCENT_LIGHT,
+            selectbackground=SELECT, selectforeground=SELECT_FG,
+            highlightbackground=BORDER, highlightcolor=ACCENT)
+        self.hist_list.configure(
+            bg=FIELD, fg=TEXT, selectbackground=ACCENT,
+            selectforeground=ON_ACCENT, highlightbackground=BORDER,
+            highlightcolor=ACCENT)
+        # Status text carries a state colour that the style does not own.
+        current = str(self.status.cget("foreground"))
+        if current not in (OK, WARN, ERR):
+            self.status.config(foreground=TEXT_MUTED)
 
     # --- background -> UI ----------------------------------------------
     def _ui(self, func, *args):
@@ -693,7 +818,7 @@ class App:
         except queue.Empty:
             pass
         if self._pumping:
-            self.root.after(40, self._pump)
+            self._pump_after = self.root.after(40, self._pump)
 
     # --- voice catalog -------------------------------------------------
     def _load_voices(self):
@@ -900,7 +1025,7 @@ class App:
         win.geometry("720x460")
         win.transient(self.root)
         win.grab_set()
-        _apply_dark_titlebar(win)
+        _apply_titlebar(win, self.theme == "dark")
 
         outcome = {"ok": False}
         frame = ttk.Frame(win, padding=12)
@@ -1133,7 +1258,7 @@ class App:
             return
         # Playing a file keeps a handle on it, so stop before overwriting.
         self._stop()
-        sample = self._selected_text() or PREVIEW_SAMPLE
+        sample = self._selected_text() or preview_sample_for(self._voice_id())
         self.preview_btn.config(state="disabled")
         self._set_progress(0, "Preparing preview...")
         # Read every Tk variable here — a worker thread must not touch them.

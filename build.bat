@@ -1,11 +1,11 @@
 @echo off
-REM Builds "dist\Arabic TTS Studio.exe" - one self-contained file, no Python
+REM Builds "dist\Polyvox.exe" - one self-contained file, no Python
 REM needed on the machine that runs it. Double-click this script, or run it
 REM from a terminal.
 setlocal
 
 echo ==============================================
-echo   Building Arabic TTS Studio.exe
+echo   Building Polyvox.exe
 echo ==============================================
 echo.
 
@@ -38,7 +38,7 @@ if errorlevel 1 goto failed
 echo.
 echo ==============================================
 echo   Done.
-echo   %CD%\dist\Arabic TTS Studio.exe
+echo   %CD%\dist\Polyvox.exe
 echo ==============================================
 echo.
 echo Share that single file. It runs on any 64-bit Windows 10/11 machine

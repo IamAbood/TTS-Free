@@ -1,12 +1,20 @@
-# Arabic TTS Studio
+<p align="center">
+  <img src="assets/wordmark.png" alt="Polyvox" width="380">
+</p>
 
-Turn typed text into spoken audio with real Arabic neural voices, saved as a
-`.wav`, `.mp3`, `.m4a` or `.ogg` file — with optional subtitles. It uses
-Microsoft Edge's free voices — no API key, no account, no cost.
+<p align="center">
+  <b>Every voice, every language.</b><br>
+  Turn typed text into speech with 300+ real neural voices — no API key,
+  no account, no cost.
+</p>
 
-![Arabic TTS Studio](assets/screenshot.png)
+<p align="center">
+  <img src="assets/screenshot.png" alt="Polyvox in dark mode" width="420">
+  <img src="assets/screenshot-light.png" alt="Polyvox in light mode" width="420">
+</p>
 
 - Searchable picker covering every free Edge voice (300+, Arabic listed first)
+- **Light and dark themes**, switchable from the header and remembered
 - Speed / volume / pitch sliders, with preview of your own selected text
 - Pause markers you can drop into the text, with adjustable lengths
 - Exports **WAV, MP3, M4A or OGG** — optionally with a matching `.srt` subtitle file
@@ -18,9 +26,6 @@ Microsoft Edge's free voices — no API key, no account, no cost.
 - A Recent files list to replay, reveal, or restore the settings of any render
 - A full command-line tool sharing the same engine
 - Works on Windows, macOS and Linux from source
-- Your voice, sliders and output folder are remembered between launches
-- Live progress bar, and play/stop for the result
-- Dark interface, including the Windows title bar
 
 ---
 
@@ -39,7 +44,7 @@ Microsoft Edge's free voices — no API key, no account, no cost.
 
 ### Step 1. Get the file
 
-You need one file: **`Arabic TTS Studio.exe`**.
+You need one file: **`Polyvox.exe`**.
 
 If you built it yourself it is in the `dist` folder. If someone sent it to you,
 save it anywhere you like — your Desktop or Documents folder is fine.
@@ -206,6 +211,13 @@ You pick the destination folder, and every clip uses the voice, format and
 polish settings currently on screen. If one entry fails the rest still finish,
 and you get a summary of what did not work.
 
+### Switching theme
+
+The button in the top-right corner switches between light and dark. It shows
+the theme you would move *to* — a sun while you are in dark, a moon while you
+are in light. Your choice is remembered for next time, and the Windows title
+bar follows it.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
@@ -337,7 +349,7 @@ takes a couple of minutes.
 The finished file is:
 
 ```
-dist\Arabic TTS Studio.exe
+dist\Polyvox.exe
 ```
 
 Share that single file — it needs no Python and no install on the machine that

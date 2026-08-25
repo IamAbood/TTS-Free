@@ -1,8 +1,46 @@
 # Changelog
 
-All notable changes to Arabic TTS Studio.
+All notable changes to Polyvox.
 
 This project follows [Semantic Versioning](https://semver.org/).
+
+---
+
+## 2.1.0
+
+Renamed, rebranded and re-themed. The app grew from an Arabic-only tool into
+one that speaks 300+ voices across every language edge-tts offers, and the
+name now says so.
+
+### Changed
+
+- **Renamed from Arabic TTS Studio to Polyvox** — *poly* (many) + *vox*
+  (voice). The Arabic-specific features all stay; they are simply no longer
+  the whole product.
+- **New identity** — an "S" mark built from two arcs with sound rings
+  radiating off it, drawn by `assets/make_icon.py` at build time. The app
+  accent now matches the mark's indigo.
+- **Light theme**, alongside the existing dark one, with a toggle in the
+  header. Your choice is remembered, and the Windows title bar follows it.
+- Header now carries the mark, the product name and a tagline.
+- Sliders got a wider, solid handle; the progress bar was slimmed down.
+- **Preview speaks the voice's own language.** The sample line was always
+  Arabic, so auditioning a Spanish or Japanese voice told you nothing.
+  Twenty languages have their own line; anything else gets English.
+
+### Fixed
+
+- The primary button's label failed WCAG AA against its own background
+  (4.47:1). The dark accent was deepened to `#5850ec`, which clears it at
+  5.6:1. Both palettes are now contrast-checked by the test suite.
+- Closing the window no longer prints a Tcl error: the queued UI tick is
+  cancelled rather than left to fire on a destroyed interpreter.
+
+### Migration
+
+- Settings move to `%APPDATA%\Polyvox` (`~/.config/polyvox`). Anything saved
+  under the old name is read once and carried over, so nothing is lost.
+- The built executable is now `Polyvox.exe`.
 
 ---
 

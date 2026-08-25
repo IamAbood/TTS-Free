@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Arabic TTS Studio — command line.
+Polyvox — command line.
 
 The same engine as the desktop app, without the window. Useful for scripting
 and batch jobs.
@@ -93,7 +93,7 @@ def build_parser():
     p.add_argument("-q", "--quiet", action="store_true",
                    help="only report errors")
     p.add_argument("--version", action="version",
-                   version=f"Arabic TTS Studio {__version__}")
+                   version=f"Polyvox {__version__}")
     return p
 
 

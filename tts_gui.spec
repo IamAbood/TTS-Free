@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller recipe for a single self-contained Arabic TTS Studio.exe.
+"""PyInstaller recipe for a single self-contained Polyvox.exe.
 
 Build with:   python -m PyInstaller --noconfirm tts_gui.spec
 or just run:  build.bat
@@ -58,7 +58,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name="Arabic TTS Studio",
+    name="Polyvox",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

@@ -270,21 +270,27 @@ class TestOutputPath:
 # ---------------------------------------------------------------------------
 # Settings persistence
 # ---------------------------------------------------------------------------
+@pytest.fixture
+def isolated_settings(tmp_path, monkeypatch):
+    """Point both the current and legacy settings paths somewhere empty."""
+    current = tmp_path / "current" / "settings.json"
+    legacy = tmp_path / "legacy" / "settings.json"
+    monkeypatch.setattr(core, "_settings_path", lambda: str(current))
+    monkeypatch.setattr(core, "_legacy_settings_path", lambda: str(legacy))
+    return current, legacy
+
+
 class TestSettings:
-    def test_missing_file_gives_empty_dict(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(core, "_settings_path",
-                            lambda: str(tmp_path / "nope.json"))
+    def test_missing_file_gives_empty_dict(self, isolated_settings):
         assert core.load_settings() == {}
 
-    def test_corrupt_file_gives_empty_dict(self, tmp_path, monkeypatch):
-        path = tmp_path / "settings.json"
-        path.write_text("{not json", encoding="utf-8")
-        monkeypatch.setattr(core, "_settings_path", lambda: str(path))
+    def test_corrupt_file_gives_empty_dict(self, isolated_settings):
+        current, _ = isolated_settings
+        current.parent.mkdir(parents=True)
+        current.write_text("{not json", encoding="utf-8")
         assert core.load_settings() == {}
 
-    def test_round_trip(self, tmp_path, monkeypatch):
-        path = tmp_path / "sub" / "settings.json"
-        monkeypatch.setattr(core, "_settings_path", lambda: str(path))
+    def test_round_trip(self, isolated_settings):
         core.save_settings({"voice": "ar-EG-SalmaNeural", "speed": 10})
         assert core.load_settings() == {"voice": "ar-EG-SalmaNeural", "speed": 10}
 
@@ -980,3 +986,64 @@ class TestRenderOptionContract:
         accepted = set(inspect.signature(core.generate_offline).parameters)
         assert {"pause_durations", "voice_id", "rate_pct", "volume_pct",
                 "fmt", "progress"} <= accepted
+
+
+class TestSettingsMigration:
+    """Renaming the app must not silently reset everyone's preferences."""
+
+    def test_legacy_settings_are_picked_up(self, isolated_settings):
+        _, legacy = isolated_settings
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text('{"voice": "ar-EG-SalmaNeural", "speed": 25}',
+                          encoding="utf-8")
+        assert core.load_settings()["speed"] == 25
+
+    def test_current_settings_win_over_legacy(self, isolated_settings):
+        current, legacy = isolated_settings
+        for path, speed in ((current, 10), (legacy, 99)):
+            path.parent.mkdir(parents=True)
+            path.write_text('{"speed": %d}' % speed, encoding="utf-8")
+        assert core.load_settings()["speed"] == 10
+
+    def test_corrupt_current_still_falls_back_to_legacy(self, isolated_settings):
+        current, legacy = isolated_settings
+        current.parent.mkdir(parents=True)
+        current.write_text("{broken", encoding="utf-8")
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text('{"speed": 7}', encoding="utf-8")
+        assert core.load_settings()["speed"] == 7
+
+    def test_saving_never_writes_to_the_legacy_path(self, isolated_settings):
+        current, legacy = isolated_settings
+        core.save_settings({"speed": 1})
+        assert current.exists() and not legacy.exists()
+
+    def test_settings_dir_is_named_for_the_app(self):
+        assert "polyvox" in core._settings_dir().lower()
+
+
+class TestPreviewSamples:
+    """Auditioning a voice should use that voice's own language."""
+
+    def test_arabic_voice_gets_arabic(self):
+        assert core.preview_sample_for("ar-EG-SalmaNeural") == core.PREVIEW_SAMPLES["ar"]
+
+    def test_spanish_voice_gets_spanish(self):
+        assert "prueba" in core.preview_sample_for("es-ES-ElviraNeural")
+
+    def test_japanese_voice_gets_japanese(self):
+        assert core.preview_sample_for("ja-JP-NanamiNeural") == core.PREVIEW_SAMPLES["ja"]
+
+    def test_unknown_language_falls_back_to_english(self):
+        assert core.preview_sample_for("xx-YY-NobodyNeural") == core.PREVIEW_SAMPLES["en"]
+
+    def test_empty_voice_id_still_returns_something(self):
+        assert core.preview_sample_for("").strip()
+        assert core.preview_sample_for(None).strip()
+
+    def test_every_sample_is_non_empty(self):
+        for lang, text in core.PREVIEW_SAMPLES.items():
+            assert text.strip(), lang
+
+    def test_english_is_always_present_as_the_fallback(self):
+        assert "en" in core.PREVIEW_SAMPLES

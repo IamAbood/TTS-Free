@@ -36,11 +36,11 @@ VSVersionInfo(
       [
         StringTable(
           '040904B0',
-          [StringStruct('FileDescription', 'Arabic TTS Studio'),
+          [StringStruct('FileDescription', 'Polyvox'),
            StringStruct('FileVersion', '{version}.0'),
            StringStruct('InternalName', 'tts_gui'),
-           StringStruct('OriginalFilename', 'Arabic TTS Studio.exe'),
-           StringStruct('ProductName', 'Arabic TTS Studio'),
+           StringStruct('OriginalFilename', 'Polyvox.exe'),
+           StringStruct('ProductName', 'Polyvox'),
            StringStruct('ProductVersion', '{version}.0'),
            StringStruct('Comments',
                         'Text-to-speech using free Microsoft Edge neural voices.')]
