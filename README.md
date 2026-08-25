@@ -9,11 +9,14 @@
 </p>
 
 <p align="center">
-  <img src="assets/screenshot.png" alt="Polyvox in dark mode" width="420">
-  <img src="assets/screenshot-light.png" alt="Polyvox in light mode" width="420">
+  <img src="assets/screenshot.png" alt="Polyvox in dark mode" width="330">
+  <img src="assets/screenshot-light.png" alt="Polyvox in light mode" width="330">
+  <img src="assets/screenshot-settings.png" alt="The Settings screen" width="330">
 </p>
 
 - Searchable picker covering every free Edge voice (300+, Arabic listed first)
+- **Five screens** — Voice, Text, Output, Recent and Settings — so nothing
+  hides below a scrollbar
 - **Light and dark themes**, switchable from the header and remembered
 - Speed / volume / pitch sliders, with preview of your own selected text
 - Pause markers you can drop into the text, with adjustable lengths
@@ -211,6 +214,20 @@ You pick the destination folder, and every clip uses the voice, format and
 polish settings currently on screen. If one entry fails the rest still finish,
 and you get a summary of what did not work.
 
+### Finding things
+
+The work is split across five tabs:
+
+| Tab | What's on it |
+|---|---|
+| **Voice** | The voice picker and filter, the second voice for Latin text, offline mode, and the speed/volume/pitch sliders |
+| **Text** | The editor, pause-marker buttons, the Arabic helpers, and the pause lengths |
+| **Output** | Format, subtitles, where to save, batch mode, and audio polish |
+| **Recent** | Everything you have generated this session |
+| **Settings** | Theme, which optional features are installed, and where your settings live |
+
+Generate, Play and Stop stay at the bottom on every tab.
+
 ### Switching theme
 
 The button in the top-right corner switches between light and dark. It shows
@@ -240,6 +257,7 @@ bar follows it.
 | **"Could not convert the audio"** | The bundled ffmpeg failed. The dialog shows its actual complaint — usually a full disk or a locked output file. |
 | **Saved somewhere unexpected** | If the app sits in a protected folder, it saves to your Documents folder instead. The green status line always shows the full path it used. |
 | **Cannot save / permission denied** | Use **Browse...** to pick a folder you own, such as Documents or Desktop. |
+| **Ctrl+C / Ctrl+V do nothing in the text box** | Fixed in 2.1.1. If you are on an older build, use the right-click menu — Tk matched those shortcuts by keysym, which breaks on a non-Latin keyboard layout. |
 | **Play does nothing** | Check your volume. On Linux, playback needs one of `paplay`, `aplay` or `ffplay` installed. Non-WAV formats open in your default player. |
 | **A render failed once then worked** | Expected — transient network failures are retried automatically up to three times. |
 | **"Could not reach the voice service"** | The network, not ffmpeg. Check your connection; the app already retried three times. |

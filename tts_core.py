@@ -28,7 +28,7 @@ import imageio_ffmpeg
 # ---------------------------------------------------------------------------
 # Packaged-app support (running from the built .exe instead of the sources)
 # ---------------------------------------------------------------------------
-__version__ = "2.1.0"
+__version__ = "2.1.1"
 
 FROZEN = getattr(sys, "frozen", False)
 

@@ -36,6 +36,7 @@ from tts_core import (
     _bundle_dir,
     _is_writable,
     _open_externally,
+    _settings_path,
     add_diacritics,
     build_voice_catalog,
     default_output_path,
@@ -46,6 +47,7 @@ from tts_core import (
     offline_available,
     offline_voice_for,
     offline_voices,
+    numbers_available as _numbers_available,
     play_audio,
     playback_available,
     stop_audio,
@@ -215,6 +217,9 @@ class App:
         self._ui_queue = queue.Queue()
         self._pumping = True
         self._pump_after = None
+        self._menus = []   # context menus, kept alive
+        self._tile_images = []      # PhotoImages must outlive the style
+        self._rounded_elements = set()
 
         # Theme is chosen before any widget exists, so nothing is built with
         # the wrong colours baked in.
@@ -270,13 +275,40 @@ class App:
                         font=("Segoe UI Semibold", 18))
         style.configure("Sub.TLabel", background=BG,
                         foreground=TEXT_MUTED, font=("Segoe UI", 9))
+        # Borderless: the card reads as a raised surface through its own
+        # colour, which is softer than boxing everything in a 1px outline.
         style.configure("Group.TLabelframe", background=CARD,
-                        bordercolor=BORDER, lightcolor=BORDER,
-                        darkcolor=BORDER, relief="solid", borderwidth=1)
+                        bordercolor=CARD, lightcolor=CARD,
+                        darkcolor=CARD, relief="flat", borderwidth=0)
         style.configure("Group.TLabelframe.Label", background=BG,
                         foreground=ACCENT_LIGHT,
                         font=("Segoe UI Semibold", 10))
         style.configure("TSeparator", background=BORDER)
+        style.configure("Ok.TLabel", background=CARD, foreground=OK,
+                        font=("Segoe UI", 9))
+        style.configure("Page.TFrame", background=BG)
+        style.configure("Card.TRadiobutton", background=CARD,
+                        foreground=TEXT, font=("Segoe UI", 10), focuscolor=CARD)
+        style.map("Card.TRadiobutton",
+                  background=[("active", CARD)],
+                  foreground=[("disabled", TEXT_DIM)],
+                  indicatorcolor=[("selected", ACCENT), ("!selected", FIELD)])
+
+        # Tabs: no heavy chrome, and the active page is marked by the accent
+        # rather than by a raised bevel.
+        style.configure("Main.TNotebook", background=BG, borderwidth=0,
+                        tabmargins=(0, 0, 0, 0))
+        style.configure("Main.TNotebook.Tab", background=BG,
+                        foreground=TEXT_MUTED, bordercolor=BG,
+                        lightcolor=BG, darkcolor=BG, focuscolor=BG,
+                        padding=(SP_M, SP_S), font=("Segoe UI", 10))
+        style.map("Main.TNotebook.Tab",
+                  background=[("selected", CARD), ("active", CARD)],
+                  foreground=[("selected", TEXT), ("active", TEXT)],
+                  lightcolor=[("selected", CARD), ("active", CARD)],
+                  darkcolor=[("selected", CARD), ("active", CARD)],
+                  bordercolor=[("selected", CARD), ("active", CARD)],
+                  font=[("selected", ("Segoe UI Semibold", 10))])
         style.configure("Card.TCheckbutton", background=CARD,
                         foreground=TEXT_MUTED, font=("Segoe UI", 9),
                         focuscolor=CARD)
@@ -396,6 +428,112 @@ class App:
         self.root.option_add("*TCombobox*Listbox.selectForeground", ON_ACCENT)
         self.root.option_add("*TCombobox*Listbox.font", ("Segoe UI", 10))
 
+        self._apply_rounded_buttons(style)
+
+    def _tab(self, title):
+        """Add a notebook page whose content scrolls if the window is small."""
+        page = ttk.Frame(self.tabs, style="Page.TFrame", padding=SP_L)
+        self.tabs.add(page, text=f"  {title}  ")
+
+        canvas = tk.Canvas(page, bg=BG, highlightthickness=0, takefocus=0)
+        bar = ttk.Scrollbar(page, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        self._canvases.append(canvas)
+
+        inner = ttk.Frame(canvas)
+        window = canvas.create_window((0, 0), window=inner, anchor="nw")
+
+        def resized(_event=None):
+            canvas.configure(scrollregion=canvas.bbox("all"))
+            # An always-present scrollbar on a page that fits reads as broken.
+            needed = inner.winfo_reqheight() > canvas.winfo_height()
+            if needed and not bar.winfo_ismapped():
+                bar.pack(side="right", fill="y")
+            elif not needed and bar.winfo_ismapped():
+                bar.pack_forget()
+
+        inner.bind("<Configure>", resized)
+        canvas.bind("<Configure>",
+                    lambda e: (canvas.itemconfig(window, width=e.width),
+                               resized()))
+        return inner
+
+    @staticmethod
+    def _autohide(bar):
+        """A yscrollcommand that hides its scrollbar when nothing overflows."""
+        def setter(first, last):
+            if float(first) <= 0.0 and float(last) >= 1.0:
+                if bar.winfo_ismapped():
+                    bar.pack_forget()
+            elif not bar.winfo_ismapped():
+                bar.pack(side="right", fill="y")
+            bar.set(first, last)
+        return setter
+
+    def _enclosing_canvas(self, widget):
+        """The scrollable canvas a widget sits in, if any."""
+        while widget is not None:
+            if widget in self._canvases:
+                return widget
+            widget = getattr(widget, "master", None)
+        return None
+
+    def _build_settings(self, parent):
+        """Preferences and everything worth knowing about this install."""
+        g = self._group(parent, "  Appearance  ")
+        row = ttk.Frame(g, style="Card.TFrame")
+        row.pack(fill="x")
+        ttk.Label(row, text="Theme", style="Card.TLabel",
+                  width=14).pack(side="left")
+        self.theme_choice = tk.StringVar(value=self.theme)
+        for name in ("dark", "light"):
+            ttk.Radiobutton(row, text=name.capitalize(), value=name,
+                            variable=self.theme_choice,
+                            style="Card.TRadiobutton",
+                            command=lambda: self._set_theme(
+                                self.theme_choice.get())).pack(
+                                    side="left", padx=(0, SP_M))
+
+        g = self._group(parent, "  Optional features  ")
+        # These are extras the user can install; saying so beats a control
+        # that is greyed out for no visible reason.
+        for label, available, hint in (
+                ("Arabic diacritics", diacritics_available(),
+                 "pip install mishkal"),
+                ("Offline voices", offline_available(), "pip install pyttsx3"),
+                ("Numbers as words", _numbers_available(), "pip install pyarabic"),
+                ("Audio playback", playback_available(), "no player found")):
+            line = ttk.Frame(g, style="Card.TFrame")
+            line.pack(fill="x", pady=SP_XS // 2)
+            ttk.Label(line, text=label, style="Card.TLabel",
+                      width=20).pack(side="left")
+            if available:
+                ttk.Label(line, text="installed", style="Ok.TLabel").pack(side="left")
+            else:
+                ttk.Label(line, text=hint, style="Muted.TLabel").pack(side="left")
+
+        g = self._group(parent, "  About  ")
+        for label, value in (
+                ("Version", __version__),
+                ("Voices", "loading..."),
+                ("Settings file", _settings_path())):
+            line = ttk.Frame(g, style="Card.TFrame")
+            line.pack(fill="x", pady=SP_XS // 2)
+            ttk.Label(line, text=label, style="Card.TLabel",
+                      width=14).pack(side="left")
+            widget = ttk.Label(line, text=value, style="Muted.TLabel")
+            widget.pack(side="left")
+            if label == "Voices":
+                self.voice_total_lbl = widget
+
+        buttons = ttk.Frame(g, style="Card.TFrame")
+        buttons.pack(fill="x", pady=(SP_M, 0))
+        ttk.Button(buttons, text="Open settings folder",
+                   command=lambda: _open_externally(
+                       os.path.dirname(_settings_path()))).pack(side="left")
+
     def _group(self, parent, title):
         # SP_M, not SP_L: with seven groups stacked, the extra 4px each side
         # costs ~56px of vertical room and pushes Output below the fold.
@@ -463,23 +601,18 @@ class App:
                                      command=self._open_folder, state="disabled")
         self.folder_btn.pack(side="left", padx=SP_S)
 
-        # Scrollable content area (middle) ------------------------------
-        container = ttk.Frame(outer)
-        container.pack(side="top", fill="both", expand=True)
-        canvas = tk.Canvas(container, bg=BG, highlightthickness=0)
-        vsb = ttk.Scrollbar(container, orient="vertical", command=canvas.yview)
-        canvas.configure(yscrollcommand=vsb.set)
-        vsb.pack(side="right", fill="y")
-        canvas.pack(side="left", fill="both", expand=True)
-        self._canvas = canvas
+        # Tabs (middle) -------------------------------------------------
+        # One screen per concern, so nothing important sits below the fold.
+        self.tabs = ttk.Notebook(outer, style="Main.TNotebook")
+        self.tabs.pack(side="top", fill="both", expand=True)
+        self._canvases = []
+        self.root.bind_all("<MouseWheel>", self._on_wheel)
 
-        body = ttk.Frame(canvas)
-        body_id = canvas.create_window((0, 0), window=body, anchor="nw")
-        body.bind("<Configure>",
-                  lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.bind("<Configure>",
-                    lambda e: canvas.itemconfig(body_id, width=e.width))
-        canvas.bind_all("<MouseWheel>", self._on_wheel)
+        body = self._tab("Voice")
+        text_tab = self._tab("Text")
+        output_tab = self._tab("Output")
+        recent_tab = self._tab("Recent")
+        settings_tab = self._tab("Settings")
 
         # Voice group ---------------------------------------------------
         g = self._group(body, "  Voice  ")
@@ -547,7 +680,7 @@ class App:
                             lambda v: f"{'+' if v>=0 else ''}{int(round(v))} Hz")
 
         # Text group ----------------------------------------------------
-        g = self._group(body, "  Text  ")
+        g = self._group(text_tab, "  Text  ")
         tools = ttk.Frame(g, style="Card.TFrame")
         tools.pack(fill="x", pady=(0, 6))
         ttk.Label(tools, text="Insert:", style="Muted.TLabel").pack(side="left")
@@ -582,7 +715,7 @@ class App:
                             highlightcolor=ACCENT, padx=10, pady=8)
         text_sb = ttk.Scrollbar(text_wrap, orient="vertical",
                                 command=self.text.yview)
-        self.text.configure(yscrollcommand=text_sb.set)
+        self.text.configure(yscrollcommand=self._autohide(text_sb))
         text_sb.pack(side="right", fill="y")
         self.text.pack(side="left", fill="both", expand=True)
         # Arabic reads right-to-left, so the paragraph should sit on the right.
@@ -590,10 +723,11 @@ class App:
         self.text.insert("1.0",
                          "مرحبا [pause] كيف حالك؟ [long-pause] أهلا وسهلا بك.")
         self.text.bind("<KeyRelease>", self._on_text_changed)
+        self._install_editing(self.text)
         self._sync_direction()
 
         # Pause durations ----------------------------------------------
-        g = self._group(body, "  Pause lengths (seconds)  ")
+        g = self._group(text_tab, "  Pause lengths (seconds)  ")
         self.pause_vars = {}
         defaults = {"[short-pause]": 0.3, "[pause]": 0.5, "[long-pause]": 1.2}
         for token, dflt in defaults.items():
@@ -606,7 +740,7 @@ class App:
             self.pause_vars[token] = var
 
         # Output group --------------------------------------------------
-        g = self._group(body, "  Output  ")
+        g = self._group(output_tab, "  Output  ")
         row = ttk.Frame(g, style="Card.TFrame")
         row.pack(fill="x")
         ttk.Label(row, text="Format:", style="Muted.TLabel").pack(side="left")
@@ -638,7 +772,7 @@ class App:
                   style="Muted.TLabel").pack(side="left", padx=8)
 
         # Audio polish --------------------------------------------------
-        g = self._group(body, "  Audio polish  ")
+        g = self._group(output_tab, "  Audio polish  ")
         polish = ttk.Frame(g, style="Card.TFrame")
         polish.pack(fill="x")
         self.normalize_var = tk.BooleanVar(value=False)
@@ -656,7 +790,7 @@ class App:
                         side="left", padx=(6, 0))
 
         # History -------------------------------------------------------
-        g = self._group(body, "  Recent files  ")
+        g = self._group(recent_tab, "  Recent files  ")
         hist_wrap = ttk.Frame(g, style="Card.TFrame")
         hist_wrap.pack(fill="both", expand=True)
         self.history = []
@@ -668,7 +802,7 @@ class App:
             relief="flat", borderwidth=0)
         hist_sb = ttk.Scrollbar(hist_wrap, orient="vertical",
                                 command=self.hist_list.yview)
-        self.hist_list.configure(yscrollcommand=hist_sb.set)
+        self.hist_list.configure(yscrollcommand=self._autohide(hist_sb))
         hist_sb.pack(side="right", fill="y")
         self.hist_list.pack(side="left", fill="both", expand=True)
         self.hist_list.bind("<Double-Button-1>", lambda e: self._hist_play())
@@ -680,6 +814,8 @@ class App:
                    command=self._hist_folder).pack(side="left", padx=6)
         ttk.Button(hist_btns, text="Restore settings",
                    command=self._hist_restore).pack(side="left")
+
+        self._build_settings(settings_tab)
 
         self._update_chars()
         self._filter_voices()
@@ -775,6 +911,63 @@ class App:
             pass
         self.root.destroy()
 
+    # --- rounded widgets ------------------------------------------------
+    # ttk has no border-radius, so a rounded button means handing ttk a
+    # picture of one and letting it nine-slice: RADIUS px of each corner is
+    # pinned, the middle stretches to the label. Tiles come from
+    # assets/make_widgets.py.
+    _TILE_RADIUS = 10
+    _ROUNDED_ROLES = {"TButton": "btn", "Accent.TButton": "accent",
+                      "Cancel.TButton": "cancel"}
+
+    def _apply_rounded_buttons(self, style):
+        """Swap the flat button faces for rounded ones, if we can.
+
+        Entirely cosmetic, so every failure path just leaves the flat styles
+        in place: a missing asset folder, a Tk without PNG support, or a
+        theme engine that will not take the element all end up the same way.
+        """
+        folder = os.path.join(_bundle_dir(), "assets", "widgets")
+        if not os.path.isdir(folder):
+            return
+        for target, role in self._ROUNDED_ROLES.items():
+            element = f"{self.theme}.{role}.face"
+            try:
+                if element not in self._rounded_elements:
+                    images = {}
+                    for state in ("normal", "active", "pressed", "disabled"):
+                        path = os.path.join(
+                            folder, f"{self.theme}-{role}-{state}.png")
+                        if not os.path.exists(path):
+                            raise FileNotFoundError(path)
+                        images[state] = tk.PhotoImage(file=path)
+                    # PhotoImages are dropped the moment nothing references
+                    # them, taking the element's artwork with them.
+                    self._tile_images.append(images)
+                    style.element_create(
+                        element, "image", images["normal"],
+                        ("disabled", images["disabled"]),
+                        ("pressed", images["pressed"]),
+                        ("active", images["active"]),
+                        border=self._TILE_RADIUS, sticky="nsew")
+                    self._rounded_elements.add(element)
+                style.layout(target, [
+                    (element, {"sticky": "nsew", "children": [
+                        ("Button.padding", {"sticky": "nsew", "children": [
+                            ("Button.label", {"sticky": "nsew"})]})]})])
+            except (tk.TclError, OSError):
+                return  # keep the flat look rather than a half-styled one
+
+        # Ghost inherits TButton's layout, so redefining that above would
+        # otherwise hand the quiet buttons a filled face and flatten the
+        # primary/secondary/tertiary hierarchy. Give it a face-less layout.
+        try:
+            style.layout("Ghost.TButton", [
+                ("Button.padding", {"sticky": "nsew", "children": [
+                    ("Button.label", {"sticky": "nsew"})]})])
+        except tk.TclError:
+            pass
+
     # --- theming --------------------------------------------------------
     def _load_logo(self):
         """The header mark, or None if the asset is missing."""
@@ -787,6 +980,8 @@ class App:
             return None  # a Tk without PNG support; the header just loses it
 
     def _sync_theme_button(self):
+        if getattr(self, "theme_choice", None) is not None:
+            self.theme_choice.set(self.theme)
         # The button shows what you would switch *to*, which is the common
         # convention and avoids people reading it as a state indicator.
         self.theme_btn.config(text="☀" if self.theme == "dark" else "☾")
@@ -808,7 +1003,8 @@ class App:
         tk.Text, tk.Listbox and tk.Canvas take their colours as options at
         creation, so a theme switch has to set them again by hand.
         """
-        self._canvas.configure(bg=BG)
+        for canvas in self._canvases:
+            canvas.configure(bg=BG)
         self.text.configure(
             bg=FIELD, fg=TEXT, insertbackground=ACCENT_LIGHT,
             selectbackground=SELECT, selectforeground=SELECT_FG,
@@ -863,6 +1059,8 @@ class App:
 
     def _voices_loaded(self, catalog):
         self.voice_catalog = catalog
+        if getattr(self, "voice_total_lbl", None) is not None:
+            self.voice_total_lbl.config(text=f"{len(catalog)} available")
         self._filter_voices()
         self._select_voice_id(getattr(self, "_wanted_voice", None)
                               or self._voice_id())
@@ -903,18 +1101,92 @@ class App:
 
     # --- small helpers -------------------------------------------------
     def _on_wheel(self, event):
-        """Scroll whatever is under the pointer, not always the page.
+        """Scroll whatever is under the pointer, falling back to the page.
 
         Tk delivers <MouseWheel> to the focused widget on Windows, so the
         widget under the cursor has to be looked up explicitly — otherwise
         the page scrolls out from under someone editing the text box.
+
+        A text box that is already at the end of its content must hand the
+        scroll back to the page, or hovering the (large) editor makes the
+        window feel stuck.
         """
         widget = self.root.winfo_containing(event.x_root, event.y_root)
         delta = int(-event.delta / 120)
-        if isinstance(widget, tk.Text):
+        if isinstance(widget, (tk.Text, tk.Listbox)) and \
+                self._can_scroll(widget, delta):
             widget.yview_scroll(delta, "units")
         else:
-            self._canvas.yview_scroll(delta, "units")
+            canvas = self._enclosing_canvas(widget)
+            if canvas is not None:
+                canvas.yview_scroll(delta, "units")
+        return "break"
+
+    @staticmethod
+    def _can_scroll(widget, delta):
+        """True when widget still has room to move in that direction."""
+        try:
+            first, last = widget.yview()
+        except (tk.TclError, ValueError):
+            return False
+        if first <= 0.0 and last >= 1.0:
+            return False                      # content fits; nothing to scroll
+        return last < 1.0 if delta > 0 else first > 0.0
+
+    # --- clipboard ------------------------------------------------------
+    def _install_editing(self, widget):
+        """Make an editor behave the way people expect it to.
+
+        Two gaps in Tk's defaults, both of which read as "copy/paste is
+        broken":
+
+        * <<Copy>> and friends are mapped by *keysym* (<Control-Key-c>). On a
+          non-Latin keyboard layout — Arabic, Hebrew, Cyrillic — Ctrl+C sends
+          a different keysym and the virtual event never fires. Matching on
+          the hardware keycode instead works on every layout.
+        * There is no right-click menu at all, which is how a lot of people
+          paste in the first place.
+        """
+        widget.bind("<Key>", self._clipboard_by_keycode)
+        menu = tk.Menu(widget, tearoff=0)
+        for label, command in (
+                ("Cut", lambda: widget.event_generate("<<Cut>>")),
+                ("Copy", lambda: widget.event_generate("<<Copy>>")),
+                ("Paste", lambda: widget.event_generate("<<Paste>>")),
+                (None, None),
+                ("Select all", lambda: widget.event_generate("<<SelectAll>>"))):
+            if label is None:
+                menu.add_separator()
+            else:
+                menu.add_command(label=label, command=command)
+        self._menus.append(menu)
+
+        def popup(event):
+            widget.focus_set()
+            try:
+                menu.tk_popup(event.x_root, event.y_root)
+            finally:
+                menu.grab_release()
+            return "break"
+
+        widget.bind("<Button-3>", popup)
+
+    # Windows/X11 hardware keycodes for the clipboard keys. These do not move
+    # when the keyboard layout changes, which is the whole point.
+    _EDIT_KEYCODES = {67: "<<Copy>>", 86: "<<Paste>>", 88: "<<Cut>>",
+                      65: "<<SelectAll>>", 90: "<<Undo>>", 89: "<<Redo>>"}
+
+    def _clipboard_by_keycode(self, event):
+        if not (event.state & 0x4):           # Control held?
+            return None
+        virtual = self._EDIT_KEYCODES.get(event.keycode)
+        if virtual is None:
+            return None
+        # Already handled natively on a Latin layout; firing again would
+        # paste twice, so only step in when the keysym did not match.
+        if event.keysym.lower() in ("c", "v", "x", "a", "z", "y"):
+            return None
+        event.widget.event_generate(virtual)
         return "break"
 
     def _bind_shortcuts(self):

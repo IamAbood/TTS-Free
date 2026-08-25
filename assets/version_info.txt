@@ -5,8 +5,8 @@
 # edit by hand; change __version__ and rebuild instead.
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(2, 1, 0, 0),
-    prodvers=(2, 1, 0, 0),
+    filevers=(2, 1, 1, 0),
+    prodvers=(2, 1, 1, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -20,11 +20,11 @@ VSVersionInfo(
         StringTable(
           '040904B0',
           [StringStruct('FileDescription', 'Polyvox'),
-           StringStruct('FileVersion', '2.1.0.0'),
+           StringStruct('FileVersion', '2.1.1.0'),
            StringStruct('InternalName', 'tts_gui'),
            StringStruct('OriginalFilename', 'Polyvox.exe'),
            StringStruct('ProductName', 'Polyvox'),
-           StringStruct('ProductVersion', '2.1.0.0'),
+           StringStruct('ProductVersion', '2.1.1.0'),
            StringStruct('Comments',
                         'Text-to-speech using free Microsoft Edge neural voices.')]
         )

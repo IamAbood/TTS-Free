@@ -6,6 +6,38 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 2.1.1
+
+### Fixed
+
+- **Copy and paste did nothing in the text box on a non-Latin keyboard
+  layout.** Tk maps `<<Copy>>`/`<<Paste>>` to `<Control-Key-c>` and friends
+  *by keysym*, and an Arabic (or Hebrew, or Cyrillic) layout sends a different
+  keysym, so the virtual event never fired. They are now matched on the
+  hardware keycode, which does not move with the layout.
+- **Added a right-click menu** to the editor — Cut, Copy, Paste, Select all.
+  There was none at all, which is how most people reach for paste.
+- **The mouse wheel could get stuck over the text box.** Hovering the editor
+  swallowed the scroll even when it had nothing left to scroll, so the page
+  would not move. It now hands the scroll back once the editor reaches its
+  end.
+- Scrollbars no longer sit there permanently on content that fits.
+
+### Changed
+
+- **The form is now five tabs** — Voice, Text, Output, Recent, Settings —
+  instead of one long scrolling column. Everything is reachable without
+  scrolling at the default window size.
+- **New Settings screen**: theme, a live list of which optional features are
+  installed (with the `pip install` line for the ones that are not), version,
+  voice count, and a shortcut to the settings folder.
+- **Softer edges.** ttk has no border-radius, so the buttons are now drawn
+  from nine-sliced rounded tiles generated at build time by
+  `assets/make_widgets.py`. Panels lost their 1px outlines and read as raised
+  surfaces instead.
+
+---
+
 ## 2.1.0
 
 Renamed, rebranded and re-themed. The app grew from an Arabic-only tool into

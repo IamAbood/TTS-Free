@@ -127,3 +127,53 @@ class TestBranding:
     def test_no_stale_product_name_remains(self):
         source = open(gui.__file__, encoding="utf-8").read()
         assert "Arabic TTS Studio" not in source
+
+
+class TestWidgetTiles:
+    """The rounded button artwork is generated separately from the palette.
+
+    Nothing at runtime notices if the two drift — the buttons simply render
+    in last release's colour — so the link is asserted here instead.
+    """
+
+    @staticmethod
+    def _roles():
+        sys.path.insert(0, os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets"))
+        import make_widgets
+        return make_widgets.ROLES
+
+    def test_tiles_cover_both_themes(self):
+        assert set(self._roles()) == set(gui.THEMES)
+
+    @pytest.mark.parametrize("theme", ["dark", "light"])
+    def test_normal_button_matches_the_palette(self, theme):
+        assert self._roles()[theme]["btn"]["normal"] == gui.THEMES[theme]["BTN"]
+
+    @pytest.mark.parametrize("theme", ["dark", "light"])
+    def test_hover_button_matches_the_palette(self, theme):
+        assert self._roles()[theme]["btn"]["active"] == gui.THEMES[theme]["BTN_HOVER"]
+
+    @pytest.mark.parametrize("theme", ["dark", "light"])
+    def test_accent_button_matches_the_palette(self, theme):
+        assert self._roles()[theme]["accent"]["normal"] == gui.THEMES[theme]["ACCENT"]
+
+    @pytest.mark.parametrize("theme", ["dark", "light"])
+    def test_cancel_button_matches_the_palette(self, theme):
+        assert self._roles()[theme]["cancel"]["normal"] == gui.THEMES[theme]["WARN"]
+
+    @pytest.mark.parametrize("theme", ["dark", "light"])
+    def test_every_state_is_present(self, theme):
+        for role, states in self._roles()[theme].items():
+            assert set(states) == {"normal", "active", "pressed", "disabled"}, role
+
+    def test_generated_tiles_exist_for_every_role(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        folder = os.path.join(root, "assets", "widgets")
+        if not os.path.isdir(folder):
+            pytest.skip("tiles not generated yet; run assets/make_widgets.py")
+        for theme, roles in self._roles().items():
+            for role, states in roles.items():
+                for state in states:
+                    name = f"{theme}-{role}-{state}.png"
+                    assert os.path.exists(os.path.join(folder, name)), name

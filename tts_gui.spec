@@ -8,7 +8,9 @@ or just run:  build.bat
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 # The .ico is read at runtime too, for the title bar / taskbar icon.
-datas = [("assets/icon.ico", "assets")]
+datas = [("assets/icon.ico", "assets"),
+         ("assets/logo48.png", "assets"),
+         ("assets/widgets/*.png", "assets/widgets")]
 binaries = []
 hiddenimports = ["winsound"]  # imported in a try/except, so pin it explicitly
 
